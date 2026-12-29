@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="MY LIFE">
+<meta name="theme-color" content="#1C6652">
+<title>MY LIFE</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="main"></main>
+<div id="timer" hidden>
+  <span><span id="timerName"></span> · <b id="timerTime"></b></span>
+  <span><button data-act="cancelTimer">لغو</button> <button data-act="stop">توقف و ثبت</button></span>
+</div>
+<nav>
+  <button data-act="go" data-v="home">داشبورد</button>
+  <button data-act="go" data-v="acts">فعالیت</button>
+  <button data-act="go" data-v="goals">اهداف</button>
+  <button data-act="go" data-v="reports">گزارش</button>
+  <button data-act="go" data-v="calendar">تقویم</button>
+</nav>
+<div id="sheet" hidden>
+  <div class="panel" role="dialog" aria-modal="true">
+    <button class="link" data-act="close">بستن ✕</button>
+    <div id="sheetBody"></div>
+  </div>
+</div>
+<div id="toast" role="status" hidden></div>
+<script src="logic.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

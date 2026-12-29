@@ -1,0 +1,519 @@
+/* MY LIFE: رابط کاربری */
+'use strict';
+const $ = s => document.querySelector(s);
+const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fa = v => String(v).replace(/\d/g, d => '۰۱۲۳۴۵۶۷۸۹'[d]);
+const MONTHS = ['فروردین', 'اردیبهشت', 'خرداد', 'تیر', 'مرداد', 'شهریور', 'مهر', 'آبان', 'آذر', 'دی', 'بهمن', 'اسفند'];
+const DAYS = ['شنبه', 'یکشنبه', 'دوشنبه', 'سه‌شنبه', 'چهارشنبه', 'پنج‌شنبه', 'جمعه'];
+const SHORT = ['ش', 'ی', 'د', 'س', 'چ', 'پ', 'ج'];
+const ST = { none: ['ثبت‌نشده', '–'], done: ['انجام شد', '✓'], partial: ['نیمه‌کاره', '◐'], missed: ['انجام نشد', '✕'] };
+const PR = { urgent: 'فوری', high: 'بالا', medium: 'متوسط', low: 'پایین' };
+const today = () => L.localISO();
+const clock = () => new Date().toTimeString().slice(0, 5);
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+const dLabel = s => { const j = L.jal(s); return fa(j.d) + ' ' + MONTHS[j.m - 1]; };
+const dFull = s => DAYS[L.dow(s)] + ' ' + dLabel(s) + ' ' + fa(L.jal(s).y);
+const hm = m => fa(Math.floor(m / 60) + ':' + String(Math.round(m % 60)).padStart(2, '0'));
+const pctText = v => v == null ? '—' : fa(v) + '٪';
+const by = (list, id) => list.find(x => x.id === id);
+const areaName = id => (by(db.areas, id) || {}).name || 'بدون حوزه';
+
+let db, view = 'home', sheet = null, restored = false;
+const ui = { hist: 7, histFrom: null, histTo: null, showArchived: false, taskFilter: 'today', area: '', range: 'week', rFrom: null, rTo: null, rArea: '', rType: '', rStatus: '', month: null, day: null, closed: new Set() };
+
+/* ---------- ذخیره‌سازی (IndexedDB) ---------- */
+let idb;
+const openDB = () => new Promise((ok, no) => {
+  const q = indexedDB.open('mylife', 1);
+  q.onupgradeneeded = () => q.result.createObjectStore('kv');
+  q.onsuccess = () => ok(q.result);
+  q.onerror = () => no(q.error);
+});
+const kv = (mode, fn) => new Promise((ok, no) => {
+  const tx = idb.transaction('kv', mode);
+  const q = fn(tx.objectStore('kv'));
+  tx.oncomplete = () => ok(q.result);
+  tx.onerror = tx.onabort = () => no(tx.error);
+});
+const save = () => kv('readwrite', s => s.put(db, 'state')).catch(() => toast('ذخیره نشد! همین حالا از تنظیمات پشتیبان بگیر.'));
+const commit = () => { save(); render(); };
+
+function toast(msg) {
+  const t = $('#toast');
+  t.textContent = msg; t.hidden = false;
+  clearTimeout(toast.t); toast.t = setTimeout(() => { t.hidden = true; }, 3500);
+}
+function applyTheme() {
+  const t = db.settings.theme;
+  if (t === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t;
+}
+
+/* ---------- اجزای مشترک ---------- */
+const opts = (pairs, sel) => pairs.map(([v, t]) => `<option value="${esc(v)}"${String(v) === String(sel == null ? '' : sel) ? ' selected' : ''}>${esc(t)}</option>`).join('');
+const field = (label, html) => `<label class="field"><span>${label}</span>${html}</label>`;
+const chips = (act, pairs, sel) => `<div class="chips">${pairs.map(([v, t]) => `<button type="button" class="chip${String(v) === String(sel) ? ' on' : ''}" data-act="${act}" data-v="${esc(v)}">${esc(t)}</button>`).join('')}</div>`;
+const areaOpts = (sel, blank = 'بدون حوزه') => opts([['', blank], ...db.areas.filter(a => !a.archived || a.id === sel).map(a => [a.id, a.name])], sel);
+const bar = p => `<div class="bar"><i style="width:${Math.max(0, Math.min(100, p))}%"></i></div>`;
+/* انتخاب تاریخ شمسی با سه فهرست */
+function jdate(name, value, optional) {
+  const t = L.jal(today()), j = value ? L.jal(value) : null;
+  const years = [];
+  for (let y = t.y - 5; y <= t.y + 10; y++) years.push(y);
+  if (j && !years.includes(j.y)) years.push(j.y);
+  const blank = optional ? [['', '—']] : [];
+  return `<div class="jdate">
+<select name="${name}_d" aria-label="روز">${opts([...blank, ...Array.from({ length: 31 }, (_, i) => [i + 1, fa(i + 1)])], j && j.d)}</select>
+<select name="${name}_m" aria-label="ماه">${opts([...blank, ...MONTHS.map((m, i) => [i + 1, m])], j && j.m)}</select>
+<select name="${name}_y" aria-label="سال">${opts([...blank, ...years.map(y => [y, fa(y)])], j && j.y)}</select></div>`;
+}
+function readDate(f, name) {
+  const y = +f[name + '_y'].value, m = +f[name + '_m'].value, d = +f[name + '_d'].value;
+  return y && m && d ? L.fromJal(y, m, d) : null;
+}
+const statusBtn = (a, date, small) => {
+  const s = L.getLog(db, a.id, date).status || 'none';
+  return `<button class="st st-${s}${small ? ' small' : ''}" data-act="${small ? 'log' : 'quick'}" data-id="${a.id}" data-date="${date}" aria-label="${esc(a.name)}، ${dLabel(date)}: ${ST[s][0]}">${ST[s][1]}</button>`;
+};
+const planText = a => {
+  const s = L.sched(a, today());
+  return s.type === 'daily' ? 'هر روز' : s.type === 'days' ? s.days.map(d => DAYS[d]).join('، ') : fa(s.n) + ' بار در هفته';
+};
+function actSub(a, date) {
+  const log = L.getLog(db, a.id, date);
+  let t = ST[log.status || 'none'][0];
+  if (L.sched(a, date).type === 'weekly') { const w = L.weekProgress(db, a, date); t += ` · این هفته ${fa(w.items.filter(x => x.status === 'done').length)} از ${fa(w.quota)}`; }
+  if (log.minutes) t += ' · ' + hm(log.minutes);
+  return t;
+}
+const actRow = (a, date, timer) => `<div class="card row">${statusBtn(a, date)}
+<button class="grow plain" data-act="log" data-id="${a.id}" data-date="${date}"><b>${esc(a.name)}</b><small>${actSub(a, date)}</small></button>
+${timer && !db.timer ? `<button class="icon" data-act="timer" data-id="${a.id}" aria-label="شروع تایمر ${esc(a.name)}">▶</button>` : ''}</div>`;
+function taskRow(t) {
+  const over = L.isOverdue(t, today(), clock());
+  const rel = t.date === today() ? 'امروز' : t.date === L.add(today(), -1) ? 'دیروز' : dLabel(t.date);
+  const g = by(db.goals, t.goalId);
+  return `<div class="card row"><input type="checkbox" data-change="task" data-id="${t.id}"${t.doneAt ? ' checked' : ''} aria-label="انجام شد: ${esc(t.title)}">
+<button class="grow plain" data-act="editTask" data-id="${t.id}"><b${t.doneAt ? ' class="struck"' : ''}>${esc(t.title)}</b><small${over ? ' class="red"' : ''}>${over ? 'عقب‌افتاده · ' : ''}${rel} ${fa(t.time)} · ${esc(g ? 'هدف: ' + g.name : areaName(t.areaId))}</small></button>
+<span class="pri p-${t.priority}">${PR[t.priority]}</span></div>`;
+}
+const prRank = { urgent: 0, high: 1, medium: 2, low: 3 };
+const sortTasks = l => l.sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time) || prRank[a.priority] - prRank[b.priority]);
+const emptyMsg = t => `<p class="muted center">${t}</p>`;
+
+/* ---------- صفحه‌ها ---------- */
+const views = {};
+views.home = () => {
+  const d = today(), acts = db.activities.filter(a => L.isScheduled(a, d));
+  const logged = acts.filter(a => L.getLog(db, a.id, d).status).length;
+  const mins = db.activities.reduce((n, a) => n + (L.getLog(db, a.id, d).minutes || 0), 0);
+  const week = L.stats(db, L.add(d, -6), d, d);
+  const tasks = sortTasks(db.tasks.filter(t => !t.doneAt && (t.date <= d || t.priority === 'urgent')));
+  const goals = db.goals.filter(g => !g.parentId && !g.archived && L.percent(db, g) < 100).slice(0, 3);
+  const last = db.settings.lastBackupAt;
+  const hasData = db.activities.length + db.tasks.length + db.goals.length > 0;
+  return `<header><div class="grow"><small>${dFull(d)}</small><h1>امروز</h1></div>
+<button class="round" data-act="go" data-v="settings" aria-label="تنظیمات">⚙</button><button class="round primary" data-act="add" aria-label="افزودن">+</button></header>
+${hasData && !db.timer && (!last || L.diff(last, d) >= 7) ? `<button class="notice" data-act="go" data-v="settings"><span>${last ? fa(L.diff(last, d)) + ' روز است پشتیبان نگرفته‌ای' : 'هنوز پشتیبان نگرفته‌ای'}</span><b>پشتیبان‌گیری ‹</b></button>` : ''}
+<div class="grid3"><div class="card"><b class="big">${fa(logged)}/${fa(acts.length)}</b><small>فعالیت ثبت‌شده</small></div>
+<div class="card"><b class="big">${hm(mins)}</b><small>زمان امروز</small></div>
+<div class="card"><b class="big">${pctText(week.completion)}</b><small>تکمیل ۷ روز</small></div></div>
+<h2>فعالیت‌های امروز</h2>${acts.map(a => actRow(a, d, true)).join('') || emptyMsg('برای امروز فعالیتی در برنامه نیست.')}
+<div class="between"><h2>وظایف امروز، عقب‌افتاده و فوری</h2><button class="link" data-act="go" data-v="tasks">همهٔ وظایف ‹</button></div>
+${tasks.map(taskRow).join('') || emptyMsg('وظیفهٔ بازی برای امروز نداری.')}
+${goals.length ? '<h2>اهداف در حال پیشرفت</h2>' + goals.map(g => `<button class="card plain block" data-act="go" data-v="goals"><span class="between"><span>${esc(g.name)}</span><b>${fa(L.percent(db, g))}٪</b></span>${bar(L.percent(db, g))}</button>`).join('') : ''}`;
+};
+
+views.tasks = () => {
+  const d = today(), now = clock(), f = ui.taskFilter;
+  const list = sortTasks(db.tasks.filter(t => f === 'done' ? t.doneAt : !t.doneAt && (
+    f === 'overdue' ? L.isOverdue(t, d, now) : f === 'today' ? t.date === d && !L.isOverdue(t, d, now) : t.date > d)));
+  return `<header><button class="link" data-act="go" data-v="home">› داشبورد</button><span class="grow"></span><button class="btn primary" data-act="addTask">+ وظیفه</button></header>
+<h1>همهٔ وظایف</h1>${chips('taskFilter', [['today', 'امروز'], ['overdue', 'عقب‌افتاده'], ['future', 'آینده'], ['done', 'انجام‌شده']], f)}
+${(f === 'done' ? list.reverse() : list).map(taskRow).join('') || emptyMsg('موردی در این دسته نیست.')}`;
+};
+
+views.acts = () => {
+  const d = today();
+  const from = ui.hist === 'custom' ? ui.histFrom : L.add(d, 1 - ui.hist);
+  const to = ui.hist === 'custom' ? ui.histTo : d;
+  const dates = [];
+  for (let x = from; x <= to && dates.length < 92; x = L.add(x, 1)) dates.push(x);
+  const list = db.activities.filter(a => ui.showArchived ? a.archivedOn : !a.archivedOn);
+  return `<header><h1 class="grow">فعالیت‌ها</h1><button class="btn primary" data-act="addAct">+ فعالیت</button></header>
+${chips('hist', [[7, '۷ روز'], [14, '۱۴ روز'], [30, '۳۰ روز'], ['custom', 'دلخواه']], ui.hist)}
+${ui.hist === 'custom' ? `<form data-form="histRange" class="card">${field('از', jdate('from', from))}${field('تا', jdate('to', to))}<button class="btn">نمایش (حداکثر ۹۲ روز)</button></form>` : ''}
+${list.map(a => `<div class="card"><div class="between"><div><b>${esc(a.name)}</b><small>${esc(planText(a))} · ${esc(areaName(a.areaId))}${L.isPaused(a, d) ? ' · متوقف' : ''}</small></div>
+<button class="icon" data-act="editAct" data-id="${a.id}" aria-label="ویرایش ${esc(a.name)}">⋯</button></div>
+<div class="hist">${dates.map(x => `<div class="cell">${L.isScheduled(a, x) || L.getLog(db, a.id, x).status
+    ? (L.sched(a, x).type === 'weekly' && !L.getLog(db, a.id, x).status ? `<button class="st small st-free" data-act="log" data-id="${a.id}" data-date="${x}" aria-label="${dLabel(x)}: روز آزاد"></button>` : statusBtn(a, x, true))
+    : '<span class="st small st-off" title="خارج از برنامه"></span>'}<small>${fa(L.jal(x).d)}</small></div>`).join('')}</div></div>`).join('')
+    || emptyMsg(ui.showArchived ? 'فعالیت بایگانی‌شده‌ای نیست.' : 'اولین فعالیت تکراری‌ات را اضافه کن.')}
+<p class="muted">✓ انجام شد · ✕ انجام نشد · ◐ نیمه‌کاره · – ثبت‌نشده · خط‌چین: خارج از برنامه · خالی: روز آزاد</p>
+<button class="link" data-act="archived">${ui.showArchived ? 'نمایش فعالیت‌های فعال' : 'نمایش بایگانی'}</button>`;
+};
+
+views.goals = () => {
+  const roots = db.goals.filter(g => !g.archived && (!g.parentId || !by(db.goals, g.parentId)) && (!ui.area || g.areaId === ui.area));
+  const node = (g, level) => {
+    const kids = L.children(db, g.id), closed = ui.closed.has(g.id), p = L.percent(db, g);
+    return `<div class="goal" style="padding-inline-start:${Math.min(level, 5) * 16}px">
+<button class="icon bare" data-act="toggleGoal" data-id="${g.id}" aria-label="${closed ? 'باز کردن' : 'بستن'}"${kids.length ? '' : ' disabled'}>${kids.length ? (closed ? '◂' : '▾') : '•'}</button>
+<button class="grow plain" data-act="editGoal" data-id="${g.id}"><span class="between"><span>${esc(g.name)}${g.weight && g.weight !== 1 ? ` <small class="inline">(وزن ${fa(g.weight)})</small>` : ''}</span><b>${fa(p)}٪</b></span>${bar(p)}</button></div>`
+      + (closed ? '' : kids.map(k => node(k, level + 1)).join(''));
+  };
+  const area = by(db.areas, ui.area);
+  return `<header><h1 class="grow">اهداف و حوزه‌ها</h1><button class="btn primary" data-act="addGoal">+ هدف</button></header>
+${chips('area', [['', 'همه'], ...db.areas.filter(a => !a.archived).map(a => [a.id, a.name])], ui.area)}
+<div class="between"><button class="link" data-act="areas">مدیریت حوزه‌ها</button>${area ? `<button class="link" data-act="areaReport">عملکرد این حوزه ‹</button>` : ''}</div>
+${area && area.notes ? `<div class="card pre">${esc(area.notes)}</div>` : ''}
+<div class="card">${roots.map(g => node(g, 0)).join('') || emptyMsg('هنوز هدفی ثبت نشده است.')}</div>
+<p class="muted">برای ویرایش، ثبت پیشرفت دستی یا افزودن زیرهدف، روی نام هدف بزن. وزن‌ها برابرند مگر خودت تغییر دهی.</p>`;
+};
+
+function range() {
+  const d = today();
+  if (ui.range === 'day') return [d, d];
+  if (ui.range === 'week') return [L.weekStart(d), L.add(L.weekStart(d), 6)];
+  if (ui.range === 'month') return [L.monthStart(d), L.add(L.nextMonth(d), -1)];
+  if (ui.range === 'year') { const y = L.jal(d).y; return [L.fromJal(y, 1, 1), L.fromJal(y, 12, 30)]; }
+  return [ui.rFrom || L.add(d, -29), ui.rTo || d];
+}
+views.reports = () => {
+  const d = today(), [from, to] = range(), filter = { areaId: ui.rArea, type: ui.rType };
+  const s = L.stats(db, from, to, d, filter);
+  let prev = null;
+  if (ui.range !== 'custom') {
+    const end = L.add(from, -1);
+    const start = ui.range === 'day' ? end : ui.range === 'week' ? L.add(from, -7) : ui.range === 'month' ? L.monthStart(end) : L.fromJal(L.jal(end).y, 1, 1);
+    prev = L.stats(db, start, end, d, filter);
+  }
+  const delta = prev && prev.completion != null && s.completion != null ? s.completion - prev.completion : null;
+  const max = s.byActivity.length ? s.byActivity[0].minutes : 0;
+  const perArea = {};
+  s.byActivity.forEach(x => { const k = areaName(x.areaId); perArea[k] = (perArea[k] || 0) + x.minutes; });
+  const tasksDue = db.tasks.filter(t => t.date >= from && t.date <= to && (!ui.rArea || t.areaId === ui.rArea));
+  const metric = (v, title, sub) => `<div class="card"><b class="big">${v}</b><span>${title}</span><small>${sub}</small></div>`;
+  const names = { done: 'انجام‌شده', partial: 'نیمه‌کاره', missed: 'انجام‌نشده', unrecorded: 'ثبت‌نشده' };
+  return `<h1>گزارش‌ها</h1>${chips('range', [['day', 'روز'], ['week', 'هفته'], ['month', 'ماه'], ['year', 'سال'], ['custom', 'دلخواه']], ui.range)}
+<p class="muted">${dLabel(from)} ${fa(L.jal(from).y)} تا ${dLabel(to)} ${fa(L.jal(to).y)}</p>
+${ui.range === 'custom' ? `<form data-form="repRange" class="card">${field('از', jdate('from', from))}${field('تا', jdate('to', to))}<button class="btn">نمایش</button></form>` : ''}
+<div class="grid3">${field('حوزه', `<select data-change="rArea">${areaOpts(ui.rArea, 'همه')}</select>`)}
+${field('نوع برنامه', `<select data-change="rType">${opts([['', 'همه'], ['daily', 'هر روز'], ['days', 'روزهای مشخص'], ['weekly', 'چندبار در هفته']], ui.rType)}</select>`)}
+${field('وضعیت', `<select data-change="rStatus">${opts([['', 'همه'], ...Object.entries(names)], ui.rStatus)}</select>`)}</div>
+${ui.rStatus ? `<div class="card"><b class="big">${fa(s[ui.rStatus])}</b><span>مورد «${names[ui.rStatus]}» در این بازه</span></div>` : ''}
+<div class="grid2">${metric(pctText(s.completion), 'نرخ تکمیل', `${fa(s.done)} از ${fa(s.recorded)} ثبت‌شده${delta == null ? '' : `<br>${delta >= 0 ? '▲' : '▼'} ${fa(Math.abs(delta))} واحد نسبت به دورهٔ قبل`}`)}
+${metric(pctText(s.partialRate), 'نرخ نیمه‌کاره', `${fa(s.partial)} از ${fa(s.recorded)} ثبت‌شده`)}
+${metric(pctText(s.coverage), 'پوشش ثبت', `${fa(s.recorded)} از ${fa(s.due)} موعدرسیده`)}
+${metric(hm(s.minutes), 'زمان صرف‌شده', 'ساعت:دقیقه')}</div>
+${s.unrecorded ? `<div class="card">${fa(s.unrecorded)} مورد ثبت‌نشده است و در نرخ تکمیل حساب نشده. <button class="link" data-act="go" data-v="calendar">ثبت آن‌ها ‹</button></div>` : ''}
+<div class="card"><h2>زمان به تفکیک فعالیت</h2>${s.byActivity.map(x => `<div class="between"><span>${esc(x.name)}</span><span>${hm(x.minutes)}</span></div>${bar(x.minutes * 100 / max)}`).join('') || emptyMsg('زمانی ثبت نشده است.')}</div>
+<div class="card"><h2>زمان به تفکیک حوزه</h2>${Object.entries(perArea).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<div class="between"><span>${esc(k)}</span><span>${hm(v)}</span></div>`).join('') || emptyMsg('زمانی ثبت نشده است.')}</div>
+<div class="card">وظایف با مهلت در این بازه: ${fa(tasksDue.filter(t => t.doneAt).length)} انجام‌شده از ${fa(tasksDue.length)}</div>`;
+};
+
+views.calendar = () => {
+  const d = today(), month = ui.month || L.monthStart(d), sel = ui.day || d, j = L.jal(month);
+  const days = [];
+  for (let x = month; L.jal(x).m === j.m; x = L.add(x, 1)) days.push(x);
+  const mark = x => {
+    if (x <= d) {
+      const st = db.activities.filter(a => L.isScheduled(a, x) && (L.sched(a, x).type !== 'weekly' || L.getLog(db, a.id, x).status)).map(a => L.getLog(db, a.id, x).status);
+      if (st.length) return st.every(s => s === 'done') ? '✓' : st.some(s => !s) ? '–' : st.every(s => s === 'missed') ? '✕' : '◐';
+    }
+    return db.tasks.some(t => t.date === x && !t.doneAt) ? '•' : '';
+  };
+  const acts = db.activities.filter(a => L.isScheduled(a, sel));
+  const tasks = sortTasks(db.tasks.filter(t => t.date === sel));
+  return `<header><h1 class="grow">${MONTHS[j.m - 1]} ${fa(j.y)}</h1><button class="icon" data-act="month" data-v="-1" aria-label="ماه قبل">›</button><button class="btn" data-act="today">امروز</button><button class="icon" data-act="month" data-v="1" aria-label="ماه بعد">‹</button></header>
+<div class="card cal">${SHORT.map(s => `<small>${s}</small>`).join('')}${'<span></span>'.repeat(L.dow(month))}${days.map(x => `<button class="day${x === sel ? ' on' : ''}${x === d ? ' today' : ''}${x > d ? ' future' : ''}" data-act="day" data-v="${x}" aria-label="${dFull(x)}">${fa(L.jal(x).d)}<small>${mark(x)}</small></button>`).join('')}</div>
+<p class="muted">✓ همه انجام‌شده · ✕ همه انجام‌نشده · ◐ ترکیبی · – ثبت‌نشده دارد · • مهلت وظیفه</p>
+<h2>${dFull(sel)}</h2>
+${sel > d ? '<p class="muted">این روز هنوز نرسیده است؛ فقط برنامه و مهلت‌ها نمایش داده می‌شود.</p>' + (acts.map(a => `<div class="card">${esc(a.name)}<small>${esc(planText(a))}</small></div>`).join('')) : acts.map(a => actRow(a, sel, false)).join('')}
+${tasks.map(taskRow).join('')}${!acts.length && !tasks.length ? emptyMsg('موردی برای این روز نیست.') : ''}`;
+};
+
+views.settings = () => `<header><button class="link" data-act="go" data-v="home">› داشبورد</button></header><h1>تنظیمات</h1>
+<div class="card">${field('تم', `<select data-change="theme">${opts([['auto', 'مطابق گوشی'], ['light', 'روشن'], ['dark', 'تاریک']], db.settings.theme)}</select>`)}</div>
+<div class="card"><h2>پشتیبان‌گیری</h2><p class="muted">آخرین پشتیبان: ${db.settings.lastBackupAt ? dFull(db.settings.lastBackupAt) : 'هنوز گرفته نشده'}</p>
+<button class="btn primary wide" data-act="backup">ساخت فایل پشتیبان</button>
+<label class="btn wide file">بازیابی از فایل<input type="file" accept=".json,application/json" data-change="restore"></label>
+${restored ? '<button class="btn wide" data-act="undo">برگرداندن اطلاعاتِ قبل از آخرین بازیابی</button>' : ''}</div>
+<div class="card muted">همهٔ اطلاعات فقط روی همین گوشی است. اگر برنامه یا دادهٔ مرورگر پاک شود، فقط فایل پشتیبان آن را برمی‌گرداند.</div>`;
+
+/* ---------- پنل‌ها و فرم‌ها ---------- */
+const sheets = {};
+sheets.log = ({ id, date }) => {
+  const a = by(db.activities, id), log = L.getLog(db, id, date);
+  return `<h2>${esc(a.name)} · ${dLabel(date)}</h2>
+<div class="grid2">${Object.keys(ST).map(k => `<button class="btn st-${k}${(log.status || 'none') === k ? ' picked' : ''}" data-act="setStatus" data-v="${k}">${ST[k][1]} ${ST[k][0]}</button>`).join('')}</div>
+<form data-form="minutes">${field('زمان صرف‌شده (دقیقه)', `<input name="minutes" type="number" inputmode="numeric" min="0" max="1440" value="${log.minutes || ''}">`)}<button class="btn primary wide">ذخیرهٔ زمان</button></form>`;
+};
+sheets.add = () => `<h2>مورد جدید</h2><button class="btn wide" data-act="addAct">فعالیت تکراری</button><button class="btn wide" data-act="addTask">وظیفه</button><button class="btn wide" data-act="addGoal">هدف</button>`;
+sheets.act = ({ id }) => {
+  const a = id && by(db.activities, id), d = today();
+  const s = a ? a.schedules[a.schedules.length - 1] : { type: 'daily', days: [], n: 3 };
+  return `<h2>${a ? 'ویرایش فعالیت' : 'فعالیت جدید'}</h2><form data-form="act">
+${field('عنوان', `<input name="name" required maxlength="100" value="${esc(a && a.name)}">`)}
+${field('حوزه', `<select name="areaId">${areaOpts(a ? a.areaId : ui.area)}</select>`)}
+${field('برنامه', `<select name="type" data-change="actType">${opts([['daily', 'هر روز'], ['days', 'روزهای مشخص هفته'], ['weekly', 'چند بار در هفته']], s.type)}</select>`)}
+<div class="week" data-show="days"${s.type === 'days' ? '' : ' hidden'}>${DAYS.map((n, i) => `<label><input type="checkbox" name="day" value="${i}"${s.days.includes(i) ? ' checked' : ''}><span aria-label="${n}">${SHORT[i]}</span></label>`).join('')}</div>
+<div data-show="weekly"${s.type === 'weekly' ? '' : ' hidden'}>${field('چند بار در هفته', `<input name="n" type="number" min="1" max="7" value="${s.type === 'weekly' ? s.n : 3}">`)}</div>
+${a ? `<p class="muted">شروع: ${dFull(a.start)}. تغییر برنامه روی سوابق گذشته اثر ندارد؛ تغییرِ «چند بار در هفته» از شنبهٔ بعد اعمال می‌شود.</p>` : field('تاریخ شروع', jdate('start', d))}
+${field('تاریخ پایان (اختیاری)', jdate('end', a && a.end, true))}
+<button class="btn primary wide">ذخیره</button></form>
+${a ? `<div class="grid2">${a.archivedOn ? '<button class="btn" data-act="unarchive">خروج از بایگانی</button>' : `<button class="btn" data-act="pause">${L.isPaused(a, d) ? 'ادامه' : 'توقف'}</button><button class="btn" data-act="archive">بایگانی</button>`}</div>` : ''}`;
+};
+sheets.task = ({ id }) => {
+  const t = id && by(db.tasks, id);
+  return `<h2>${t ? 'ویرایش وظیفه' : 'وظیفهٔ جدید'}</h2><form data-form="task">
+${field('عنوان', `<input name="title" required maxlength="200" value="${esc(t && t.title)}">`)}
+${field('اولویت', `<select name="priority">${opts(Object.entries(PR), t ? t.priority : 'medium')}</select>`)}
+${field('تاریخ مهلت', jdate('date', t ? t.date : today()))}
+${field('ساعت مهلت', `<input name="time" type="time" required value="${t ? t.time : '18:00'}">`)}
+${field('حوزه', `<select name="areaId">${areaOpts(t ? t.areaId : ui.area)}</select>`)}
+${field('هدف مرتبط (اختیاری)', `<select name="goalId">${opts([['', 'بدون هدف'], ...db.goals.filter(g => !g.archived).map(g => [g.id, g.name])], t && t.goalId)}</select>`)}
+<button class="btn primary wide">ذخیره</button></form>${t ? '<button class="btn wide danger" data-act="deleteTask">حذف وظیفه</button>' : ''}`;
+};
+sheets.goal = ({ id, parentId }) => {
+  const g = id && by(db.goals, id), banned = g ? L.subtree(db, g.id) : [];
+  const parent = g ? g.parentId : parentId;
+  const kids = g ? L.children(db, g.id).length : 0;
+  return `<h2>${g ? 'ویرایش هدف' : 'هدف جدید'}</h2><form data-form="goal">
+${field('عنوان', `<input name="name" required maxlength="200" value="${esc(g && g.name)}">`)}
+${field('زیرمجموعهٔ', `<select name="parentId">${opts([['', 'هدف اصلی است'], ...db.goals.filter(x => !x.archived && !banned.includes(x.id)).map(x => [x.id, x.name])], parent)}</select>`)}
+${field('حوزه', `<select name="areaId">${areaOpts(g ? g.areaId : (by(db.goals, parentId) || {}).areaId || ui.area)}</select>`)}
+${field('وزن (خالی یعنی برابر با بقیه، معادل ۱)', `<input name="weight" type="number" inputmode="decimal" min="0.1" max="1000" step="any" value="${g && g.weight || ''}">`)}
+${kids ? `<p class="muted">پیشرفت این هدف از ${fa(kids)} زیرهدف حساب می‌شود: ${fa(L.percent(db, g))}٪</p>` : field('پیشرفت دستی (۰ تا ۱۰۰)', `<input name="manual" type="number" inputmode="numeric" min="0" max="100" value="${g ? g.manual : 0}">`)}
+${field('تاریخ هدف (اختیاری)', jdate('target', g && g.target, true))}
+<button class="btn primary wide">ذخیره</button></form>
+${g ? '<div class="grid2"><button class="btn" data-act="subGoal">+ زیرهدف</button><button class="btn" data-act="archiveGoal">بایگانی</button></div>' : ''}`;
+};
+sheets.areas = () => {
+  const gone = db.goals.filter(g => g.archived && !(by(db.goals, g.parentId) || {}).archived);
+  return `<h2>حوزه‌ها</h2>${db.areas.map(a => `<div class="between card"><span>${esc(a.name)}${a.archived ? ' (بایگانی)' : ''}</span><button class="link" data-act="editArea" data-id="${a.id}">ویرایش</button></div>`).join('')}
+<button class="btn primary wide" data-act="editArea">+ حوزهٔ جدید</button>
+${gone.length ? '<h2>اهداف بایگانی‌شده</h2>' + gone.map(g => `<div class="between card"><span>${esc(g.name)}</span><button class="link" data-act="restoreGoal" data-id="${g.id}">برگرداندن</button></div>`).join('') : ''}`;
+};
+sheets.area = ({ id }) => {
+  const a = id && by(db.areas, id);
+  return `<h2>${a ? 'ویرایش حوزه' : 'حوزهٔ جدید'}</h2><form data-form="area">
+${field('نام', `<input name="name" required maxlength="60" value="${esc(a && a.name)}">`)}
+${field('یادداشت‌ها', `<textarea name="notes" rows="5" maxlength="5000">${esc(a && a.notes)}</textarea>`)}
+<button class="btn primary wide">ذخیره</button></form>${a ? `<button class="btn wide" data-act="archiveArea">${a.archived ? 'خروج از بایگانی' : 'بایگانی حوزه'}</button>` : ''}`;
+};
+
+/* ---------- نمایش ---------- */
+function render() {
+  if (db.timer && !by(db.activities, db.timer.actId)) db.timer = null;
+  const main = $('#main'), y = main.dataset.view === view ? main.scrollTop : 0;
+  main.innerHTML = views[view]();
+  main.dataset.view = view; main.scrollTop = y;
+  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.v === view));
+  const t = $('#timer');
+  t.hidden = !db.timer;
+  if (db.timer) { $('#timerName').textContent = 'تایمر ' + by(db.activities, db.timer.actId).name; tick(); }
+}
+function tick() {
+  if (!db || !db.timer) return;
+  const s = Math.max(0, Math.floor((Date.now() - db.timer.startedAt) / 1000));
+  $('#timerTime').textContent = fa(Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'));
+}
+function open(name, args = {}) {
+  sheet = { name, args };
+  $('#sheetBody').innerHTML = sheets[name](args);
+  $('#sheet').hidden = false;
+  $('#sheetBody').scrollTop = 0;
+}
+function close() { sheet = null; $('#sheet').hidden = true; }
+const done = () => { close(); commit(); };
+
+/* ---------- پشتیبان ---------- */
+async function backup() {
+  const prev = db.settings.lastBackupAt;
+  db.settings.lastBackupAt = today();
+  const text = L.makeBackup(db), name = 'mylife-backup-' + today() + '.json';
+  const file = new File([text], name, { type: 'application/json' });
+  try {
+    if (navigator.canShare && navigator.canShare({ files: [file] })) await navigator.share({ files: [file] });
+    else {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(file); a.download = name; document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+    }
+    commit();
+  } catch (e) {
+    db.settings.lastBackupAt = prev;
+    if (e.name !== 'AbortError') toast('ساخت پشتیبان ناموفق بود.');
+  }
+}
+async function restore(input) {
+  const file = input.files[0];
+  input.value = '';
+  if (!file) return;
+  try {
+    const { data, exportedAt } = L.readBackup(await file.text());
+    const when = /^\d{4}-\d{2}-\d{2}/.test(exportedAt) ? dFull(L.localISO(new Date(exportedAt))) : 'نامشخص';
+    const count = x => `${fa(x.activities.length)} فعالیت، ${fa(x.tasks.length)} وظیفه، ${fa(x.goals.length)} هدف`;
+    if (!confirm(`فایل معتبر است (ساخته‌شده: ${when}).\nداخل فایل: ${count(data)}\nالان در برنامه: ${count(db)}\n\nاطلاعات فعلی با فایل جایگزین شود؟ (بعداً قابل برگرداندن است)`)) return;
+    await kv('readwrite', s => s.put(db, 'prerestore'));
+    await kv('readwrite', s => s.put(data, 'state'));
+    db = data; restored = true; applyTheme(); render(); toast('بازیابی انجام شد.');
+  } catch (e) { toast(e.message || 'بازیابی ناموفق بود.'); }
+}
+
+/* ---------- رویدادها ---------- */
+const setStatus = (id, date, status) => L.setLog(db, id, date, { status });
+function stopTimer() {
+  const { actId, startedAt } = db.timer;
+  const date = L.localISO(new Date(startedAt)), mins = Math.round((Date.now() - startedAt) / 60000);
+  db.timer = null;
+  if (mins < 1) toast('کمتر از یک دقیقه بود و ثبت نشد.');
+  else {
+    L.setLog(db, actId, date, { minutes: L.getLog(db, actId, date).minutes + Math.min(mins, 1440) });
+    toast(fa(mins) + ' دقیقه ثبت شد. وضعیت را خودت تعیین کن.');
+  }
+  commit();
+}
+const acts = {
+  go: b => { view = b.dataset.v; render(); },
+  close,
+  add: () => open('add'),
+  addAct: () => open('act'), addTask: () => open('task'), addGoal: () => open('goal'),
+  editAct: b => open('act', { id: b.dataset.id }),
+  editTask: b => open('task', { id: b.dataset.id }),
+  editGoal: b => open('goal', { id: b.dataset.id }),
+  log: b => open('log', { id: b.dataset.id, date: b.dataset.date }),
+  quick: b => {
+    const { id, date } = b.dataset;
+    if (L.getLog(db, id, date).status) return open('log', { id, date });
+    setStatus(id, date, 'done'); commit();
+  },
+  setStatus: b => { setStatus(sheet.args.id, sheet.args.date, b.dataset.v === 'none' ? null : b.dataset.v); done(); },
+  timer: b => { db.timer = { actId: b.dataset.id, startedAt: Date.now() }; commit(); },
+  stop: stopTimer,
+  cancelTimer: () => { if (confirm('تایمر بدون ثبت زمان لغو شود؟')) { db.timer = null; commit(); } },
+  taskFilter: b => { ui.taskFilter = b.dataset.v; render(); },
+  hist: b => {
+    const v = b.dataset.v;
+    if (v === 'custom') { ui.histTo = today(); ui.histFrom = L.add(ui.histTo, -13); }
+    ui.hist = v === 'custom' ? v : +v; render();
+  },
+  archived: () => { ui.showArchived = !ui.showArchived; render(); },
+  area: b => { ui.area = b.dataset.v; render(); },
+  areaReport: () => { ui.rArea = ui.area; view = 'reports'; render(); },
+  toggleGoal: b => { const id = b.dataset.id; if (!ui.closed.delete(id)) ui.closed.add(id); render(); },
+  range: b => { ui.range = b.dataset.v; render(); },
+  month: b => { const m = ui.month || L.monthStart(today()); ui.month = b.dataset.v === '1' ? L.nextMonth(m) : L.prevMonth(m); ui.day = ui.month; render(); },
+  today: () => { ui.month = null; ui.day = null; render(); },
+  day: b => { ui.day = b.dataset.v; render(); },
+  pause: () => {
+    const a = by(db.activities, sheet.args.id), d = today();
+    if (L.isPaused(a, d)) a.pauses.forEach(p => { if (!p.to || p.to > d) p.to = d; });
+    else a.pauses.push({ from: d, to: null });
+    done();
+  },
+  archive: () => { by(db.activities, sheet.args.id).archivedOn = today(); done(); },
+  unarchive: () => {
+    const a = by(db.activities, sheet.args.id);
+    a.pauses.push({ from: a.archivedOn, to: today() }); a.archivedOn = null; done();
+  },
+  deleteTask: () => { if (confirm('این وظیفه حذف شود؟')) { db.tasks = db.tasks.filter(t => t.id !== sheet.args.id); done(); } },
+  subGoal: () => open('goal', { parentId: sheet.args.id }),
+  archiveGoal: () => {
+    if (!confirm('این هدف و همهٔ زیرهدف‌هایش بایگانی شوند؟')) return;
+    L.subtree(db, sheet.args.id).forEach(id => { by(db.goals, id).archived = true; }); done();
+  },
+  restoreGoal: b => {
+    const g = by(db.goals, b.dataset.id), p = by(db.goals, g.parentId);
+    if (p && p.archived) g.parentId = null;
+    L.subtree(db, g.id).forEach(id => { by(db.goals, id).archived = false; }); save(); render(); open('areas');
+  },
+  areas: () => open('areas'),
+  editArea: b => open('area', { id: b.dataset.id }),
+  archiveArea: () => { const a = by(db.areas, sheet.args.id); a.archived = !a.archived; if (ui.area === a.id) ui.area = ''; done(); },
+  backup,
+  undo: async () => {
+    const old = await kv('readonly', s => s.get('prerestore'));
+    if (!old || !confirm('اطلاعات قبل از آخرین بازیابی برگردد؟')) return;
+    db = old; restored = false;
+    await kv('readwrite', s => s.delete('prerestore'));
+    applyTheme(); commit();
+  }
+};
+const changes = {
+  task: el => { by(db.tasks, el.dataset.id).doneAt = el.checked ? today() : null; commit(); },
+  theme: el => { db.settings.theme = el.value; applyTheme(); commit(); },
+  rArea: el => { ui.rArea = el.value; render(); },
+  rType: el => { ui.rType = el.value; render(); },
+  rStatus: el => { ui.rStatus = el.value; render(); },
+  actType: el => el.form.querySelectorAll('[data-show]').forEach(x => { x.hidden = x.dataset.show !== el.value; }),
+  restore
+};
+/* هر فرم داده را می‌خواند؛ اگر چیزی نادرست بود پیام می‌دهد و پنل باز می‌ماند */
+const forms = {
+  minutes: f => { L.setLog(db, sheet.args.id, sheet.args.date, { minutes: Math.max(0, Math.min(1440, Math.round(+f.minutes.value || 0))) }); done(); },
+  histRange: f => { const a = readDate(f, 'from'), b = readDate(f, 'to'); if (a > b) return toast('تاریخ شروع بعد از پایان است.'); if (L.diff(a, b) > 91) toast('فقط ۹۲ روز اول نمایش داده می‌شود.'); ui.histFrom = a; ui.histTo = b; render(); },
+  repRange: f => { const a = readDate(f, 'from'), b = readDate(f, 'to'); if (a > b) return toast('تاریخ شروع بعد از پایان است.'); ui.rFrom = a; ui.rTo = b; render(); },
+  act: f => {
+    const old = sheet.args.id && by(db.activities, sheet.args.id);
+    const name = f.elements.name.value.trim(), type = f.type.value;
+    const days = type === 'days' ? [...f.querySelectorAll('[name=day]:checked')].map(x => +x.value) : [];
+    const n = type === 'weekly' ? Math.max(1, Math.min(7, Math.round(+f.n.value || 1))) : 1;
+    const start = old ? old.start : readDate(f, 'start'), end = readDate(f, 'end');
+    if (!name) return toast('عنوان را بنویس.');
+    if (type === 'days' && !days.length) return toast('حداقل یک روز را انتخاب کن.');
+    if (end && end < start) return toast('تاریخ پایان قبل از شروع است.');
+    const next = { type, days, n };
+    if (old) { L.changeSchedule(old, next, today()); Object.assign(old, { name, areaId: f.areaId.value || null, end }); }
+    else db.activities.push({ id: uid(), name, areaId: f.areaId.value || null, start, end, archivedOn: null, pauses: [], schedules: [Object.assign({ from: start }, next)] });
+    done();
+  },
+  task: f => {
+    const old = sheet.args.id && by(db.tasks, sheet.args.id);
+    const v = { title: f.elements.title.value.trim(), priority: f.priority.value, date: readDate(f, 'date'), time: f.time.value.slice(0, 5), areaId: f.areaId.value || null, goalId: f.goalId.value || null };
+    if (!v.title || !v.date || !v.time) return toast('عنوان، تاریخ و ساعت لازم است.');
+    if (old) Object.assign(old, v); else db.tasks.push(Object.assign({ id: uid(), doneAt: null }, v));
+    done();
+  },
+  goal: f => {
+    const old = sheet.args.id && by(db.goals, sheet.args.id);
+    const v = { name: f.elements.name.value.trim(), parentId: f.parentId.value || null, areaId: f.areaId.value || null,
+      weight: +f.weight.value > 0 ? +f.weight.value : null, target: readDate(f, 'target') };
+    if (!v.name) return toast('عنوان را بنویس.');
+    if (f.manual) v.manual = Math.max(0, Math.min(100, +f.manual.value || 0));
+    if (old) Object.assign(old, v); else db.goals.push(Object.assign({ id: uid(), manual: 0, archived: false }, v));
+    done();
+  },
+  area: f => {
+    const old = sheet.args.id && by(db.areas, sheet.args.id);
+    const v = { name: f.elements.name.value.trim(), notes: f.notes.value };
+    if (!v.name) return toast('نام را بنویس.');
+    if (old) Object.assign(old, v); else db.areas.push(Object.assign({ id: uid(), archived: false }, v));
+    done();
+  }
+};
+
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-act]');
+  if (b && !b.disabled) acts[b.dataset.act](b);
+});
+document.addEventListener('change', e => { const k = e.target.dataset.change; if (k) changes[k](e.target); });
+document.addEventListener('submit', e => { e.preventDefault(); forms[e.target.dataset.form](e.target); });
+
+(async function start() {
+  try {
+    idb = await openDB();
+    const stored = await kv('readonly', s => s.get('state'));
+    db = stored || L.empty();
+    restored = !!(await kv('readonly', s => s.get('prerestore')));
+  } catch (e) {
+    $('#main').innerHTML = '<p class="card">حافظهٔ مرورگر در دسترس نیست. حالت «مرور خصوصی» را ببند و دوباره باز کن.</p>';
+    return;
+  }
+  applyTheme(); render();
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
+  setInterval(tick, 1000);
+  let shown = today();
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && today() !== shown) { shown = today(); ui.day = ui.month = null; render(); } });
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+})();
