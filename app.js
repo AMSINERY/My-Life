@@ -19,7 +19,7 @@ const by = (list, id) => list.find(x => x.id === id);
 const areaName = id => (by(db.areas, id) || {}).name || 'بدون حوزه';
 
 let db, view = 'home', sheet = null, restored = false;
-const ui = { hist: 7, histFrom: null, histTo: null, showArchived: false, taskFilter: 'today', area: '', range: 'week', rFrom: null, rTo: null, rArea: '', rType: '', rStatus: '', month: null, day: null, closed: new Set(), showFilters: false };
+const ui = { hist: 7, histFrom: null, histTo: null, showArchived: false, taskFilter: 'today', area: '', range: 'week', off: 0, rFrom: null, rTo: null, rArea: '', rType: '', rStatus: '', month: null, day: null, closed: new Set(), showFilters: false };
 
 /* ---------- ذخیره‌سازی (IndexedDB) ---------- */
 let idb;
@@ -217,54 +217,119 @@ ${area && area.notes ? `<div class="card pre">${esc(area.notes)}</div>` : ''}
 <p class="muted">برای ویرایش، ثبت پیشرفت دستی یا افزودن زیرهدف، روی نام هدف بزن. وزن‌ها برابرند مگر خودت تغییر دهی.</p>${inside}`;
 };
 
-function range() {
+function range(off = ui.off) {
   const d = today();
-  if (ui.range === 'day') return [d, d];
-  if (ui.range === 'week') return [L.weekStart(d), L.add(L.weekStart(d), 6)];
-  if (ui.range === 'month') return [L.monthStart(d), L.add(L.nextMonth(d), -1)];
-  if (ui.range === 'year') { const y = L.jal(d).y; return [L.fromJal(y, 1, 1), L.fromJal(y, 12, 30)]; }
+  if (ui.range === 'day') return [L.add(d, off), L.add(d, off)];
+  if (ui.range === 'week') { const s = L.add(L.weekStart(d), 7 * off); return [s, L.add(s, 6)]; }
+  if (ui.range === 'month') {
+    let m = L.monthStart(d);
+    for (let k = 0; k < -off; k++) m = L.prevMonth(m);
+    return [m, L.add(L.nextMonth(m), -1)];
+  }
+  if (ui.range === 'year') { const y = L.jal(d).y + off; return [L.fromJal(y, 1, 1), L.fromJal(y, 12, 30)]; }
   return [ui.rFrom || L.add(d, -29), ui.rTo || d];
 }
-function trend(d, filter) {
-  const weeks = [7, 6, 5, 4, 3, 2, 1, 0].map(k => {
-    const ws = L.add(L.weekStart(d), -7 * k);
-    return { ws, v: L.stats(db, ws, L.add(ws, 6), d, filter).completion };
-  });
-  return `<div class="card"><h2>روند نرخ تکمیل، ۸ هفتهٔ اخیر</h2><div class="trend">${weeks.map((w, i) => `<div aria-label="هفتهٔ ${dLabel(w.ws)}: ${pctText(w.v)}"><small>${w.v == null ? '—' : fa(w.v)}</small><span><i style="height:${w.v || 0}%"></i></span><small>${i === 7 ? 'اکنون' : fa(L.jal(w.ws).m) + '/' + fa(L.jal(w.ws).d)}</small></div>`).join('')}</div><small>درصد تکمیل؛ زیر هر ستون تاریخ شنبهٔ آن هفته</small></div>`;
+const STAT_NAMES = { done: 'انجام‌شده', partial: 'نیمه‌کاره', missed: 'انجام‌نشده', unrecorded: 'ثبت‌نشده' };
+const rate = items => { const rec = items.filter(x => x.status !== 'unrecorded'); return { n: rec.length, v: rec.length ? Math.round(rec.filter(x => x.status === 'done').length * 100 / rec.length) : null }; };
+/* نوار سهم چهار وضعیت */
+const stack = c => { const total = c.done + c.partial + c.missed + c.unrecorded; return `<span class="stack" aria-hidden="true">${Object.keys(STAT_NAMES).map(k => c[k] ? `<i class="s-${k}" style="width:${c[k] * 100 / total}%"></i>` : '').join('')}</span>`; };
+const countText = c => Object.keys(STAT_NAMES).filter(k => c[k]).map(k => `${fa(c[k])} ${STAT_NAMES[k]}`).join(' · ');
+const change = (now, before, unit) => now == null || before == null ? '' : now === before ? 'بدون تغییر' : `${now > before ? '▲' : '▼'} ${unit(Math.abs(now - before))}`;
+
+function trend(to, d, filter) {
+  const monthly = ui.range === 'month' || ui.range === 'year';
+  const end = to < d ? to : d, bars = [];
+  if (monthly) {
+    let m = L.monthStart(end);
+    for (let k = 0; k < 6; k++) { bars.unshift({ from: m, to: L.add(L.nextMonth(m), -1), label: MONTHS[L.jal(m).m - 1] }); m = L.prevMonth(m); }
+  } else {
+    for (let k = 7; k >= 0; k--) { const ws = L.add(L.weekStart(end), -7 * k); bars.push({ from: ws, to: L.add(ws, 6), label: fa(L.jal(ws).m) + '/' + fa(L.jal(ws).d) }); }
+  }
+  return `<div class="card"><h2>روند نرخ تکمیل، ${monthly ? '۶ ماه' : '۸ هفته'}</h2><div class="trend" style="grid-template-columns:repeat(${bars.length},minmax(0,1fr))">${bars.map(b => {
+    const v = L.stats(db, b.from, b.to, d, filter).completion;
+    return `<div aria-label="${b.label}: ${pctText(v)}"><small>${v == null ? '—' : fa(v)}</small><span><i style="height:${v || 0}%"></i></span><small>${b.label}</small></div>`;
+  }).join('')}</div></div>`;
+}
+
+/* کارهای انجام‌شده از کل، برای دوره و برای هر روز */
+function workCard(from, to, d, filter) {
+  const last = to < d ? to : d, days = [];
+  const sum = { actsDone: 0, acts: 0, tasksDone: 0, tasks: 0 };
+  for (let x = last; x >= from; x = L.add(x, -1)) {
+    const w = L.dayWork(db, x, d, filter);
+    sum.actsDone += w.actsDone; sum.acts += w.activities.length; sum.tasksDone += w.tasksDone; sum.tasks += w.tasks.length;
+    if (days.length < 31) days.push({ x, w });
+  }
+  const done = sum.actsDone + sum.tasksDone, total = sum.acts + sum.tasks;
+  const head = `<div class="card work"><h2>${from === to ? 'کارهای این روز' : 'کارهای انجام‌شده'}</h2><b class="huge">${total ? fa(done) + ' از ' + fa(total) : '—'}</b>${total ? bar(done * 100 / total) : ''}
+<div class="summary"><span>فعالیت: <b>${fa(sum.actsDone)} از ${fa(sum.acts)}</b></span><span>وظیفه: <b>${fa(sum.tasksDone)} از ${fa(sum.tasks)}</b></span></div>
+<small>${total ? fa(total - done) + ' مورد انجام‌نشده، نیمه‌کاره یا ثبت‌نشده' : 'کاری برای این دوره نبوده است.'}</small></div>`;
+  if (ui.range === 'year' || !days.length) return head;
+  if (from === to) {
+    const w = days[0].w;
+    return head + w.activities.map(a => actRow(a, from, false)).join('') + w.tasks.map(taskRow).join('');
+  }
+  return head + `<div class="card"><h2>روز به روز</h2>${days.filter(r => r.w.total).map(r => `<button class="plain block perday" data-act="goDay" data-v="${r.x}"><span class="between"><span>${DAYS[L.dow(r.x)]} ${dLabel(r.x)}</span><b>${fa(r.w.done)} از ${fa(r.w.total)}</b></span>${bar(r.w.done * 100 / r.w.total)}</button>`).join('') || emptyMsg('کاری نبوده است.')}
+<small>روی هر روز بزن تا در تقویم ببینی.${days.length === 31 && L.diff(from, last) > 30 ? ' ۳۱ روز آخر نشان داده شده است.' : ''} فعالیت «چند بار در هفته» روزی شمرده می‌شود که ثبتش کرده‌ای (امروز تا وقتی هدف هفته کامل نشده).</small></div>`;
 }
 views.reports = () => {
   const d = today(), [from, to] = range(), filter = { areaId: ui.rArea, type: ui.rType };
   const s = L.stats(db, from, to, d, filter);
+  /* مقایسه با همان تعداد روزِ دورهٔ قبل، تا دورهٔ نیمه‌تمام ناعادلانه مقایسه نشود */
   let prev = null;
-  if (ui.range !== 'custom') {
-    const end = L.add(from, -1);
-    const start = ui.range === 'day' ? end : ui.range === 'week' ? L.add(from, -7) : ui.range === 'month' ? L.monthStart(end) : L.fromJal(L.jal(end).y, 1, 1);
-    prev = L.stats(db, start, end, d, filter);
+  if (ui.range !== 'custom' && from <= d) {
+    const [pf, pt] = range(ui.off - 1);
+    const same = L.add(pf, L.diff(from, to < d ? to : d));
+    prev = L.stats(db, pf, to < d || same > pt ? pt : same, d, filter);
   }
-  const delta = prev && prev.completion != null && s.completion != null ? s.completion - prev.completion : null;
-  const max = s.byActivity.length ? s.byActivity[0].minutes : 0;
+  const acts = db.activities.map(a => {
+    const items = s.items.filter(x => x.id === a.id), c = { done: 0, partial: 0, missed: 0, unrecorded: 0 };
+    items.forEach(x => c[x.status]++);
+    const mins = (s.byActivity.find(x => x.name === a.name && x.areaId === a.areaId) || {}).minutes || 0;
+    return { a, c, r: rate(items), total: items.length, mins };
+  }).filter(x => x.total || x.mins).sort((x, y) => (x.r.v == null ? 101 : x.r.v) - (y.r.v == null ? 101 : y.r.v) || y.c.unrecorded - x.c.unrecorded);
+  const week = DAYS.map((name, i) => ({ name, ...rate(s.items.filter(x => !x.weekly && L.dow(x.date) === i)) }));
+  /* نتیجه‌ها فقط وقتی داده کافی است گفته می‌شوند */
+  const tips = [], ranked = acts.filter(x => x.r.n >= 3);
+  if (ranked.length > 1 && ranked[0].r.v < ranked[ranked.length - 1].r.v) {
+    const best = ranked[ranked.length - 1], worst = ranked[0];
+    tips.push(`قوی‌ترین: <b>${esc(best.a.name)}</b> (${fa(best.r.v)}٪)`, `نیازمند توجه: <b>${esc(worst.a.name)}</b> (${fa(worst.r.v)}٪)`);
+  }
+  const days = week.filter(x => x.n >= 2).sort((a, b) => a.v - b.v);
+  if (L.diff(from, to) >= 13 && days.length > 2 && days[0].v < days[days.length - 1].v) tips.push(`ضعیف‌ترین روز هفته: <b>${days[0].name}</b> (${fa(days[0].v)}٪)`);
+  if (s.unrecorded) tips.push(`<button class="link" data-act="showStatus" data-v="unrecorded">${fa(s.unrecorded)} مورد ثبت‌نشده را ببین ‹</button>`);
+  const active = [ui.rArea, ui.rType, ui.rStatus].filter(Boolean).length;
+  const delta = prev ? change(s.completion, prev.completion, n => fa(n) + ' واحد') : '';
+  const timeDelta = prev && (prev.due || prev.minutes) ? change(s.minutes, prev.minutes, hm) : '';
   const perArea = {};
   s.byActivity.forEach(x => { const k = areaName(x.areaId); perArea[k] = (perArea[k] || 0) + x.minutes; });
-  const tasksDue = db.tasks.filter(t => t.date >= from && t.date <= to && (!ui.rArea || t.areaId === ui.rArea));
-  const metric = (v, title, sub) => `<div class="card"><b class="big">${v}</b><span>${title}</span><small>${sub}</small></div>`;
-  const names = { done: 'انجام‌شده', partial: 'نیمه‌کاره', missed: 'انجام‌نشده', unrecorded: 'ثبت‌نشده' };
+  const tasks = db.tasks.filter(t => t.date >= from && t.date <= to && (!ui.rArea || t.areaId === ui.rArea));
+  const onTime = tasks.filter(t => t.doneAt && t.doneAt <= t.date).length, late = tasks.filter(t => t.doneAt && t.doneAt > t.date).length;
+  const overdue = tasks.filter(t => L.isOverdue(t, d, clock())).length;
+  const found = ui.rStatus ? s.items.filter(x => x.status === ui.rStatus).sort((a, b) => b.date.localeCompare(a.date)) : [];
+  const period = ui.range === 'day' ? dFull(from) : ui.range === 'month' ? MONTHS[L.jal(from).m - 1] + ' ' + fa(L.jal(from).y) : ui.range === 'year' ? 'سال ' + fa(L.jal(from).y) : `${dLabel(from)} تا ${dLabel(to)} ${fa(L.jal(to).y)}`;
   return `<h1>گزارش‌ها</h1>${chips('range', [['day', 'روز'], ['week', 'هفته'], ['month', 'ماه'], ['year', 'سال'], ['custom', 'دلخواه']], ui.range)}
-<p class="muted">${dLabel(from)} ${fa(L.jal(from).y)} تا ${dLabel(to)} ${fa(L.jal(to).y)}</p>
+<div class="between">${ui.range === 'custom' ? '' : '<button class="icon" data-act="shift" data-v="-1" aria-label="دورهٔ قبل">›</button>'}<b class="grow center">${period}</b>${ui.range === 'custom' ? '' : `<button class="icon" data-act="shift" data-v="1" aria-label="دورهٔ بعد"${ui.off >= 0 ? ' disabled' : ''}>‹</button>`}</div>
 ${ui.range === 'custom' ? `<form data-form="repRange" class="card">${field('از', jdate('from', from))}${field('تا', jdate('to', to))}<button class="btn">نمایش</button></form>` : ''}
-<button class="btn wide" data-act="filters" aria-expanded="${ui.showFilters}">فیلتر${[ui.rArea, ui.rType, ui.rStatus].filter(Boolean).length ? ` (${fa([ui.rArea, ui.rType, ui.rStatus].filter(Boolean).length)} فعال)` : ''} ${ui.showFilters ? '▴' : '▾'}</button>
+<button class="btn wide" data-act="filters" aria-expanded="${ui.showFilters}">فیلتر${active ? ` (${fa(active)} فعال)` : ''} ${ui.showFilters ? '▴' : '▾'}</button>
 <div class="grid3"${ui.showFilters ? '' : ' hidden'}>${field('حوزه', `<select data-change="rArea">${areaOpts(ui.rArea, 'همه')}</select>`)}
 ${field('نوع برنامه', `<select data-change="rType">${opts([['', 'همه'], ['daily', 'هر روز'], ['days', 'روزهای مشخص'], ['weekly', 'چندبار در هفته']], ui.rType)}</select>`)}
-${field('وضعیت', `<select data-change="rStatus">${opts([['', 'همه'], ...Object.entries(names)], ui.rStatus)}</select>`)}</div>
-${ui.rStatus ? `<div class="card"><b class="big">${fa(s[ui.rStatus])}</b><span>مورد «${names[ui.rStatus]}» در این بازه</span></div>` : ''}
-<div class="grid2">${metric(pctText(s.completion), 'نرخ تکمیل', `${fa(s.done)} از ${fa(s.recorded)} ثبت‌شده${delta == null ? '' : `<br>${delta >= 0 ? '▲' : '▼'} ${fa(Math.abs(delta))} واحد نسبت به دورهٔ قبل`}`)}
-${metric(pctText(s.partialRate), 'نرخ نیمه‌کاره', `${fa(s.partial)} از ${fa(s.recorded)} ثبت‌شده`)}
-${metric(pctText(s.coverage), 'پوشش ثبت', `${fa(s.recorded)} از ${fa(s.due)} موعدرسیده`)}
-${metric(hm(s.minutes), 'زمان صرف‌شده', 'ساعت:دقیقه')}</div>
-${s.unrecorded ? `<div class="card">${fa(s.unrecorded)} مورد ثبت‌نشده است و در نرخ تکمیل حساب نشده. <button class="link" data-act="go" data-v="calendar">ثبت آن‌ها ‹</button></div>` : ''}
-${trend(d, filter)}
-<div class="card"><h2>زمان به تفکیک فعالیت</h2>${s.byActivity.map(x => `<div class="between"><span>${esc(x.name)}</span><span>${hm(x.minutes)}</span></div>${bar(x.minutes * 100 / max)}`).join('') || emptyMsg('زمانی ثبت نشده است.')}</div>
-<div class="card"><h2>زمان به تفکیک حوزه</h2>${Object.entries(perArea).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<div class="between"><span>${esc(k)}</span><span>${hm(v)}</span></div>`).join('') || emptyMsg('زمانی ثبت نشده است.')}</div>
-<div class="card">وظایف با مهلت در این بازه: ${fa(tasksDue.filter(t => t.doneAt).length)} انجام‌شده از ${fa(tasksDue.length)}</div>`;
+${field('وضعیت', `<select data-change="rStatus">${opts([['', 'همه'], ...Object.entries(STAT_NAMES)], ui.rStatus)}</select>`)}</div>
+${ui.rStatus ? `<div class="card" id="found"><div class="between"><h2>${STAT_NAMES[ui.rStatus]}: ${fa(found.length)} مورد</h2><button class="link" data-act="showStatus" data-v="">بستن</button></div>${found.slice(0, 30).map(x => {
+    const name = esc(by(db.activities, x.id).name);
+    return x.weekly ? `<div class="between"><span>${name}</span><small>کمبود هفتهٔ منتهی به ${dLabel(x.date)}</small></div>` : `<button class="plain block between" data-act="log" data-id="${x.id}" data-date="${x.date}"><span>${name}</span><small>${dFull(x.date)} ‹</small></button>`;
+  }).join('') || emptyMsg('موردی نیست.')}${found.length > 30 ? '<small>۳۰ مورد آخر نشان داده شده است.</small>' : ''}</div>` : ''}
+${workCard(from, to, d, filter)}
+<div class="card"><div class="between"><div><b class="huge">${pctText(s.completion)}</b><small>نرخ تکمیل فعالیت‌ها، فقط از ثبت‌شده‌ها · ${fa(s.done)} از ${fa(s.recorded)}</small></div>${delta ? `<small class="delta">${delta}<br>از دورهٔ قبل</small>` : ''}</div>
+${s.due ? stack(s) + `<small>${countText(s)}</small>` : ''}
+<div class="summary"><span><b>${pctText(s.partialRate)}</b> نیمه‌کاره</span><span><b>${pctText(s.coverage)}</b> پوشش ثبت</span><span><b>${hm(s.minutes)}</b> زمان</span></div>
+${timeDelta ? `<small>زمان نسبت به دورهٔ قبل: ${timeDelta}</small>` : ''}</div>
+${tips.length ? `<div class="card tips"><h2>نتیجه‌گیری</h2>${tips.map(t => `<div>${t}</div>`).join('')}</div>` : ''}
+<div class="card"><h2>عملکرد هر فعالیت <small class="inline">(ضعیف‌ترین بالا)</small></h2>${acts.map(x => `<div class="perf"><div class="between"><span>${esc(x.a.name)}</span><b>${pctText(x.r.v)}</b></div>${x.total ? stack(x.c) : ''}<small>${countText(x.c)}${x.mins ? ' · زمان ' + hm(x.mins) : ''}</small></div>`).join('') || emptyMsg('در این دوره چیزی ثبت نشده است.')}</div>
+${trend(to, d, filter)}
+${L.diff(from, to) >= 13 && week.some(x => x.n) ? `<div class="card"><h2>تکمیل به تفکیک روز هفته</h2>${week.map(x => `<div class="between"><span>${x.name}</span><span>${pctText(x.v)}</span></div>${bar(x.v || 0)}`).join('')}</div>` : ''}
+${s.minutes ? `<div class="card"><h2>زمان به تفکیک حوزه</h2>${Object.entries(perArea).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<div class="between"><span>${esc(k)}</span><span>${hm(v)}</span></div>${bar(v * 100 / s.minutes)}`).join('')}</div>` : ''}
+<div class="card"><h2>وظایف با مهلت در این دوره</h2>${tasks.length ? `<div class="summary"><span><b>${fa(onTime)}</b> به‌موقع</span><span><b>${fa(late)}</b> با تأخیر</span><span><b>${fa(overdue)}</b> عقب‌افتاده</span><span><b>${fa(tasks.length)}</b> کل</span></div>` : emptyMsg('وظیفه‌ای نیست.')}</div>`;
 };
 
 views.calendar = () => {
@@ -497,7 +562,10 @@ const acts = {
   area: b => { ui.area = b.dataset.v; render(); },
   areaReport: () => { ui.rArea = ui.area; view = 'reports'; render(); },
   toggleGoal: b => { const id = b.dataset.id; if (!ui.closed.delete(id)) ui.closed.add(id); render(); },
-  range: b => { ui.range = b.dataset.v; render(); },
+  range: b => { ui.range = b.dataset.v; ui.off = 0; render(); },
+  shift: b => { ui.off = Math.min(0, ui.off + +b.dataset.v); render(); },
+  goDay: b => { ui.day = b.dataset.v; ui.month = L.monthStart(b.dataset.v); view = 'calendar'; render(); },
+  showStatus: b => { ui.rStatus = b.dataset.v; render(); if (ui.rStatus) $('#found').scrollIntoView({ block: 'start' }); },
   month: b => { const m = ui.month || L.monthStart(today()); ui.month = b.dataset.v === '1' ? L.nextMonth(m) : L.prevMonth(m); ui.day = ui.month; render(); },
   today: () => { ui.month = null; ui.day = null; render(); },
   day: b => { ui.day = b.dataset.v; render(); },

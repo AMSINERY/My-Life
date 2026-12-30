@@ -98,7 +98,7 @@ function weekProgress(db, a, date) {
 }
 /* شاخص‌ها در بازهٔ [from,to]. ثبت‌نشده هرگز «انجام نشد» حساب نمی‌شود. */
 function stats(db, from, to, today, filter = {}) {
-  const r = { done: 0, partial: 0, missed: 0, due: 0, unrecorded: 0, minutes: 0, byActivity: [] };
+  const r = { done: 0, partial: 0, missed: 0, due: 0, unrecorded: 0, minutes: 0, byActivity: [], items: [] };
   const acts = db.activities.filter(a => (!filter.areaId || a.areaId === filter.areaId) &&
     (!filter.type || sched(a, today).type === filter.type));
   for (const a of acts) {
@@ -112,14 +112,16 @@ function stats(db, from, to, today, filter = {}) {
       if (s.type === 'weekly') { weeks.add(weekStart(d)); continue; }
       if (!isScheduled(a, d)) continue;
       const st = getLog(db, a.id, d).status;
-      if (st) { r[st]++; r.due++; } else if (d < today) { r.due++; r.unrecorded++; }
+      if (st) { r[st]++; r.due++; } else if (d < today) { r.due++; r.unrecorded++; } else continue;
+      r.items.push({ id: a.id, date: d, status: st || 'unrecorded' });
     }
     for (const ws of weeks) {
       const w = weekProgress(db, a, ws);
-      for (const it of w.items) if (it.date >= from && it.date <= to) { r[it.status]++; r.due++; }
+      for (const it of w.items) if (it.date >= from && it.date <= to) { r[it.status]++; r.due++; r.items.push({ id: a.id, date: it.date, status: it.status }); }
       if (w.end < today && w.end >= from && w.end <= to) {
         const miss = w.quota - w.items.length;
         r.due += miss; r.unrecorded += miss;
+        for (let i = 0; i < miss; i++) r.items.push({ id: a.id, date: w.end, status: 'unrecorded', weekly: true });
       }
     }
     for (const k in db.logs) {
@@ -136,6 +138,25 @@ function stats(db, from, to, today, filter = {}) {
   r.coverage = pct(r.recorded, r.due);
   r.byActivity.sort((a, b) => b.minutes - a.minutes);
   return r;
+}
+
+/* «کل کارهای یک روز»: فعالیت‌های برنامه‌ریزی‌شده و وظایف با مهلت همان روز.
+   فعالیت «چند بار در هفته» روز ثابت ندارد: در روزهای گذشته فقط اگر ثبت شده باشد، و امروز اگر هدف هفته هنوز کامل نشده باشد */
+function dayWork(db, date, today, filter = {}) {
+  const activities = db.activities.filter(a => {
+    if (filter.areaId && a.areaId !== filter.areaId) return false;
+    if (!isScheduled(a, date)) return false;
+    const type = sched(a, date).type;
+    if (filter.type && sched(a, today).type !== filter.type) return false;
+    if (type !== 'weekly' || getLog(db, a.id, date).status) return true;
+    if (date !== today) return false;
+    const w = weekProgress(db, a, date);
+    return w.items.filter(x => x.status === 'done').length < w.quota;
+  });
+  const tasks = filter.type ? [] : db.tasks.filter(t => t.date === date && (!filter.areaId || t.areaId === filter.areaId));
+  const actsDone = activities.filter(a => getLog(db, a.id, date).status === 'done').length;
+  const tasksDone = tasks.filter(t => t.doneAt).length;
+  return { activities, tasks, actsDone, tasksDone, done: actsDone + tasksDone, total: activities.length + tasks.length };
 }
 
 /* ---------- اهداف ---------- */
@@ -225,6 +246,6 @@ function readBackup(text) {
 }
 
 const L = { SCHEMA, add, diff, localISO, dow, weekStart, jal, fromJal, monthStart, nextMonth, prevMonth, sched, isLive, isPaused, isScheduled,
-  changeSchedule, setStart, toNumber, getLog, setLog, weekProgress, stats, children, progress, percent, subtree, isOverdue, empty, clean, makeBackup, readBackup };
+  changeSchedule, dayWork, setStart, toNumber, getLog, setLog, weekProgress, stats, children, progress, percent, subtree, isOverdue, empty, clean, makeBackup, readBackup };
 if (typeof module !== 'undefined') module.exports = L; else root.L = L;
 })(this);

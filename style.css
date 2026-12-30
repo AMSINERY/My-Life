@@ -124,3 +124,14 @@ button.card.row.plain{width:100%;padding:10px 12px}
 .week.seg{grid-template-columns:repeat(3,minmax(0,1fr))}
 .seg span{font-size:13px;text-align:center;padding:0 2px}
 .btn.file{display:flex;align-items:center;justify-content:center}
+.huge{display:block;font-size:34px;line-height:1.3}
+.delta{text-align:left}
+.stack{display:flex;height:10px;border-radius:5px;overflow:hidden;background:var(--line);gap:1px}
+.stack i{display:block;height:10px}
+.s-done{background:#1B7A4B}.s-partial{background:#C96A00}.s-missed{background:#B3362B}.s-unrecorded{background:#8A929B}
+.perf+.perf{border-top:1px solid var(--line);padding-top:8px}
+.perf .stack{margin:4px 0}
+.tips>div{font-size:14px}
+button.plain.between{display:flex}
+button:disabled{opacity:.35}
+.perday{display:block;min-height:48px}
