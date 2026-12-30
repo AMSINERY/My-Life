@@ -67,6 +67,16 @@ function changeSchedule(a, next, today) {
   a.schedules = a.schedules.filter(x => x.from < from);
   if (!same) a.schedules.push(Object.assign({ from }, next));
 }
+/* جابه‌جایی تاریخ شروع، تا بتوان روزهای قبل از ساخت فعالیت را هم ثبت کرد */
+function setStart(a, start) {
+  while (a.schedules.length > 1 && a.schedules[1].from <= start) a.schedules.shift();
+  a.schedules[0].from = a.start = start;
+}
+/* عدد تایپ‌شده با صفحه‌کلید فارسی یا عربی؛ خالی = null و نامعتبر = NaN */
+function toNumber(v) {
+  const s = String(v).replace(/[۰-۹]/g, d => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d)).replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[٫\/]/g, '.').trim();
+  return s === '' ? null : /^\d+(\.\d+)?$/.test(s) ? Number(s) : NaN;
+}
 const logKey = (id, date) => id + '|' + date;
 const getLog = (db, id, date) => db.logs[logKey(id, date)] || { status: null, minutes: 0 };
 function setLog(db, id, date, patch) {
@@ -215,6 +225,6 @@ function readBackup(text) {
 }
 
 const L = { SCHEMA, add, diff, localISO, dow, weekStart, jal, fromJal, monthStart, nextMonth, prevMonth, sched, isLive, isPaused, isScheduled,
-  changeSchedule, getLog, setLog, weekProgress, stats, children, progress, percent, subtree, isOverdue, empty, clean, makeBackup, readBackup };
+  changeSchedule, setStart, toNumber, getLog, setLog, weekProgress, stats, children, progress, percent, subtree, isOverdue, empty, clean, makeBackup, readBackup };
 if (typeof module !== 'undefined') module.exports = L; else root.L = L;
 })(this);

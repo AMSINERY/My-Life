@@ -38,10 +38,15 @@ const kv = (mode, fn) => new Promise((ok, no) => {
 const save = () => kv('readwrite', s => s.put(db, 'state')).catch(() => toast('ذخیره نشد! همین حالا از تنظیمات پشتیبان بگیر.'));
 const commit = () => { save(); render(); };
 
-function toast(msg) {
+function toast(msg, undoTaskId) {
   const t = $('#toast');
   t.textContent = msg; t.hidden = false;
-  clearTimeout(toast.t); toast.t = setTimeout(() => { t.hidden = true; }, 3500);
+  if (undoTaskId) {
+    const b = document.createElement('button');
+    b.textContent = 'برگرداندن'; b.dataset.act = 'undoTask'; b.dataset.id = undoTaskId;
+    t.append(' ', b);
+  }
+  clearTimeout(toast.t); toast.t = setTimeout(() => { t.hidden = true; }, undoTaskId ? 6000 : 3500);
 }
 function applyTheme() {
   const t = db.settings.theme;
@@ -74,10 +79,19 @@ const statusBtn = (a, date, small) => {
   const s = L.getLog(db, a.id, date).status || 'none';
   return `<button class="st st-${s}${small ? ' small' : ''}" data-act="${small ? 'log' : 'quick'}" data-id="${a.id}" data-date="${date}" aria-label="${esc(a.name)}، ${dLabel(date)}: ${ST[s][0]}">${ST[s][1]}</button>`;
 };
+const describe = s => s.type === 'daily' ? 'هر روز' : s.type === 'days' ? s.days.map(d => DAYS[d]).join('، ') : fa(s.n) + ' بار در هفته';
 const planText = a => {
-  const s = L.sched(a, today());
-  return s.type === 'daily' ? 'هر روز' : s.type === 'days' ? s.days.map(d => DAYS[d]).join('، ') : fa(s.n) + ' بار در هفته';
+  const now = L.sched(a, today()), last = a.schedules[a.schedules.length - 1];
+  return describe(now) + (last !== now && last.from > today() ? ` (از ${dLabel(last.from)}: ${describe(last)})` : '');
 };
+/* ورودی عددی که رقم فارسی را هم قبول می‌کند */
+const numInput = (name, value, decimal) => `<input name="${name}" type="text" inputmode="${decimal ? 'decimal' : 'numeric'}" autocomplete="off" value="${value == null ? '' : value}">`;
+function readNum(el, lo, hi) {
+  const v = L.toNumber(el.value);
+  if (v === null) return null;
+  if (!(v >= lo && v <= hi)) { toast(`عددی بین ${fa(lo)} و ${fa(hi)} بنویس.`); return undefined; }
+  return v;
+}
 function actSub(a, date) {
   const log = L.getLog(db, a.id, date);
   let t = ST[log.status || 'none'][0];
@@ -153,7 +167,11 @@ ${list.map(a => `<div class="card"><div class="between"><div><b>${esc(a.name)}</
 };
 
 views.goals = () => {
-  const roots = db.goals.filter(g => !g.archived && (!g.parentId || !by(db.goals, g.parentId)) && (!ui.area || g.areaId === ui.area));
+  /* با فیلتر حوزه، زیرهدفی که حوزه‌اش با هدف بالادست فرق دارد هم دیده می‌شود */
+  const roots = db.goals.filter(g => {
+    const p = by(db.goals, g.parentId);
+    return !g.archived && (ui.area ? g.areaId === ui.area && (!p || p.areaId !== ui.area) : !p);
+  });
   const node = (g, level) => {
     const kids = L.children(db, g.id), closed = ui.closed.has(g.id), p = L.percent(db, g);
     return `<div class="goal" style="padding-inline-start:${Math.min(level, 5) * 16}px">
@@ -162,12 +180,20 @@ views.goals = () => {
       + (closed ? '' : kids.map(k => node(k, level + 1)).join(''));
   };
   const area = by(db.areas, ui.area);
+  let inside = '';
+  if (area) {
+    const d = today();
+    const own = db.activities.filter(a => a.areaId === area.id && !a.archivedOn);
+    const open = sortTasks(db.tasks.filter(t => t.areaId === area.id && !t.doneAt));
+    inside = `<h2>فعالیت‌های این حوزه</h2>${own.map(a => `<button class="card plain block" data-act="editAct" data-id="${a.id}"><b>${esc(a.name)}</b><small>${esc(planText(a))}${L.isPaused(a, d) ? ' · متوقف' : ''}</small></button>`).join('') || emptyMsg('فعالیتی ندارد.')}
+<h2>وظایف باز این حوزه</h2>${open.map(taskRow).join('') || emptyMsg('وظیفهٔ بازی ندارد.')}`;
+  }
   return `<header><h1 class="grow">اهداف و حوزه‌ها</h1><button class="btn primary" data-act="addGoal">+ هدف</button></header>
 ${chips('area', [['', 'همه'], ...db.areas.filter(a => !a.archived).map(a => [a.id, a.name])], ui.area)}
 <div class="between"><button class="link" data-act="areas">مدیریت حوزه‌ها</button>${area ? `<button class="link" data-act="areaReport">عملکرد این حوزه ‹</button>` : ''}</div>
 ${area && area.notes ? `<div class="card pre">${esc(area.notes)}</div>` : ''}
 <div class="card">${roots.map(g => node(g, 0)).join('') || emptyMsg('هنوز هدفی ثبت نشده است.')}</div>
-<p class="muted">برای ویرایش، ثبت پیشرفت دستی یا افزودن زیرهدف، روی نام هدف بزن. وزن‌ها برابرند مگر خودت تغییر دهی.</p>`;
+<p class="muted">برای ویرایش، ثبت پیشرفت دستی یا افزودن زیرهدف، روی نام هدف بزن. وزن‌ها برابرند مگر خودت تغییر دهی.</p>${inside}`;
 };
 
 function range() {
@@ -246,7 +272,9 @@ sheets.log = ({ id, date }) => {
   const a = by(db.activities, id), log = L.getLog(db, id, date);
   return `<h2>${esc(a.name)} · ${dLabel(date)}</h2>
 <div class="grid2">${Object.keys(ST).map(k => `<button class="btn st-${k}${(log.status || 'none') === k ? ' picked' : ''}" data-act="setStatus" data-v="${k}">${ST[k][1]} ${ST[k][0]}</button>`).join('')}</div>
-<form data-form="minutes">${field('زمان صرف‌شده (دقیقه)', `<input name="minutes" type="number" inputmode="numeric" min="0" max="1440" value="${log.minutes || ''}">`)}<button class="btn primary wide">ذخیرهٔ زمان</button></form>`;
+<form data-form="minutes">${field('مجموع زمان این روز (دقیقه)', numInput('minutes', log.minutes || ''))}
+<div class="chips">${[15, 30, 60].map(n => `<button type="button" class="chip" data-act="plus" data-v="${n}">+${fa(n)}</button>`).join('')}</div>
+<button class="btn primary wide">ذخیرهٔ زمان</button></form>`;
 };
 sheets.add = () => `<h2>مورد جدید</h2><button class="btn wide" data-act="addAct">فعالیت تکراری</button><button class="btn wide" data-act="addTask">وظیفه</button><button class="btn wide" data-act="addGoal">هدف</button>`;
 sheets.act = ({ id }) => {
@@ -257,11 +285,12 @@ ${field('عنوان', `<input name="name" required maxlength="100" value="${esc(
 ${field('حوزه', `<select name="areaId">${areaOpts(a ? a.areaId : ui.area)}</select>`)}
 ${field('برنامه', `<select name="type" data-change="actType">${opts([['daily', 'هر روز'], ['days', 'روزهای مشخص هفته'], ['weekly', 'چند بار در هفته']], s.type)}</select>`)}
 <div class="week" data-show="days"${s.type === 'days' ? '' : ' hidden'}>${DAYS.map((n, i) => `<label><input type="checkbox" name="day" value="${i}"${s.days.includes(i) ? ' checked' : ''}><span aria-label="${n}">${SHORT[i]}</span></label>`).join('')}</div>
-<div data-show="weekly"${s.type === 'weekly' ? '' : ' hidden'}>${field('چند بار در هفته', `<input name="n" type="number" min="1" max="7" value="${s.type === 'weekly' ? s.n : 3}">`)}</div>
-${a ? `<p class="muted">شروع: ${dFull(a.start)}. تغییر برنامه روی سوابق گذشته اثر ندارد؛ تغییرِ «چند بار در هفته» از شنبهٔ بعد اعمال می‌شود.</p>` : field('تاریخ شروع', jdate('start', d))}
+<div data-show="weekly"${s.type === 'weekly' ? '' : ' hidden'}>${field('چند بار در هفته', numInput('n', s.type === 'weekly' ? s.n : 3))}</div>
+${field('تاریخ شروع', jdate('start', a ? a.start : d))}
+<p class="muted">برای ثبت روزهای گذشته، تاریخ شروع را عقب ببر.${a ? ' تغییر برنامه روی سوابق گذشته اثر ندارد؛ تغییرِ «چند بار در هفته» از شنبهٔ بعد اعمال می‌شود.' : ''}</p>
 ${field('تاریخ پایان (اختیاری)', jdate('end', a && a.end, true))}
 <button class="btn primary wide">ذخیره</button></form>
-${a ? `<div class="grid2">${a.archivedOn ? '<button class="btn" data-act="unarchive">خروج از بایگانی</button>' : `<button class="btn" data-act="pause">${L.isPaused(a, d) ? 'ادامه' : 'توقف'}</button><button class="btn" data-act="archive">بایگانی</button>`}</div>` : ''}`;
+${a ? `<div class="grid2">${a.archivedOn ? '<button class="btn" data-act="unarchive">خروج از بایگانی</button>' : `<button class="btn" data-act="pause">${L.isPaused(a, d) ? 'ادامه' : 'توقف'}</button><button class="btn" data-act="archive">بایگانی</button>`}</div><button class="btn wide danger" data-act="deleteAct">حذف کامل (اشتباه ساخته‌ام)</button>` : ''}`;
 };
 sheets.task = ({ id }) => {
   const t = id && by(db.tasks, id);
@@ -271,7 +300,7 @@ ${field('اولویت', `<select name="priority">${opts(Object.entries(PR), t ? 
 ${field('تاریخ مهلت', jdate('date', t ? t.date : today()))}
 ${field('ساعت مهلت', `<input name="time" type="time" required value="${t ? t.time : '18:00'}">`)}
 ${field('حوزه', `<select name="areaId">${areaOpts(t ? t.areaId : ui.area)}</select>`)}
-${field('هدف مرتبط (اختیاری)', `<select name="goalId">${opts([['', 'بدون هدف'], ...db.goals.filter(g => !g.archived).map(g => [g.id, g.name])], t && t.goalId)}</select>`)}
+${field('هدف مرتبط (اختیاری)', `<select name="goalId">${opts([['', 'بدون هدف'], ...db.goals.filter(g => !g.archived || (t && g.id === t.goalId)).map(g => [g.id, g.name])], t && t.goalId)}</select>`)}
 <button class="btn primary wide">ذخیره</button></form>${t ? '<button class="btn wide danger" data-act="deleteTask">حذف وظیفه</button>' : ''}`;
 };
 sheets.goal = ({ id, parentId }) => {
@@ -282,8 +311,8 @@ sheets.goal = ({ id, parentId }) => {
 ${field('عنوان', `<input name="name" required maxlength="200" value="${esc(g && g.name)}">`)}
 ${field('زیرمجموعهٔ', `<select name="parentId">${opts([['', 'هدف اصلی است'], ...db.goals.filter(x => !x.archived && !banned.includes(x.id)).map(x => [x.id, x.name])], parent)}</select>`)}
 ${field('حوزه', `<select name="areaId">${areaOpts(g ? g.areaId : (by(db.goals, parentId) || {}).areaId || ui.area)}</select>`)}
-${field('وزن (خالی یعنی برابر با بقیه، معادل ۱)', `<input name="weight" type="number" inputmode="decimal" min="0.1" max="1000" step="any" value="${g && g.weight || ''}">`)}
-${kids ? `<p class="muted">پیشرفت این هدف از ${fa(kids)} زیرهدف حساب می‌شود: ${fa(L.percent(db, g))}٪</p>` : field('پیشرفت دستی (۰ تا ۱۰۰)', `<input name="manual" type="number" inputmode="numeric" min="0" max="100" value="${g ? g.manual : 0}">`)}
+${field('وزن (خالی یعنی برابر با بقیه، معادل ۱)', numInput('weight', g && g.weight || '', true))}
+${kids ? `<p class="muted">پیشرفت این هدف از ${fa(kids)} زیرهدف حساب می‌شود: ${fa(L.percent(db, g))}٪</p>` : field('پیشرفت دستی (۰ تا ۱۰۰)', numInput('manual', g ? g.manual : 0))}
 ${field('تاریخ هدف (اختیاری)', jdate('target', g && g.target, true))}
 <button class="btn primary wide">ذخیره</button></form>
 ${g ? '<div class="grid2"><button class="btn" data-act="subGoal">+ زیرهدف</button><button class="btn" data-act="archiveGoal">بایگانی</button></div>' : ''}`;
@@ -388,7 +417,21 @@ const acts = {
     if (L.getLog(db, id, date).status) return open('log', { id, date });
     setStatus(id, date, 'done'); commit();
   },
-  setStatus: b => { setStatus(sheet.args.id, sheet.args.date, b.dataset.v === 'none' ? null : b.dataset.v); done(); },
+  setStatus: b => { /* زمانِ تایپ‌شده با انتخاب وضعیت از بین نرود */
+    const v = readNum($('#sheetBody [name=minutes]'), 0, 1440);
+    if (v === undefined) return;
+    L.setLog(db, sheet.args.id, sheet.args.date, { minutes: Math.round(v || 0) });
+    setStatus(sheet.args.id, sheet.args.date, b.dataset.v === 'none' ? null : b.dataset.v); done();
+  },
+  plus: b => { const el = $('#sheetBody [name=minutes]'); el.value = Math.min(1440, (L.toNumber(el.value) || 0) + +b.dataset.v); },
+  undoTask: b => { const t = by(db.tasks, b.dataset.id); if (t) t.doneAt = null; $('#toast').hidden = true; commit(); },
+  deleteAct: () => {
+    const id = sheet.args.id;
+    if (!confirm('این فعالیت و همهٔ سوابق و زمان‌هایش برای همیشه حذف شود؟ اگر می‌خواهی سوابق بماند، بایگانی کن.')) return;
+    db.activities = db.activities.filter(a => a.id !== id);
+    Object.keys(db.logs).forEach(k => { if (k.startsWith(id + '|')) delete db.logs[k]; });
+    done();
+  },
   timer: b => { db.timer = { actId: b.dataset.id, startedAt: Date.now() }; commit(); },
   stop: stopTimer,
   cancelTimer: () => { if (confirm('تایمر بدون ثبت زمان لغو شود؟')) { db.timer = null; commit(); } },
@@ -441,7 +484,7 @@ const acts = {
   }
 };
 const changes = {
-  task: el => { by(db.tasks, el.dataset.id).doneAt = el.checked ? today() : null; commit(); },
+  task: el => { by(db.tasks, el.dataset.id).doneAt = el.checked ? today() : null; commit(); if (el.checked) toast('وظیفه انجام شد.', el.dataset.id); },
   theme: el => { db.settings.theme = el.value; applyTheme(); commit(); },
   rArea: el => { ui.rArea = el.value; render(); },
   rType: el => { ui.rType = el.value; render(); },
@@ -451,20 +494,22 @@ const changes = {
 };
 /* هر فرم داده را می‌خواند؛ اگر چیزی نادرست بود پیام می‌دهد و پنل باز می‌ماند */
 const forms = {
-  minutes: f => { L.setLog(db, sheet.args.id, sheet.args.date, { minutes: Math.max(0, Math.min(1440, Math.round(+f.minutes.value || 0))) }); done(); },
+  minutes: f => { const v = readNum(f.minutes, 0, 1440); if (v === undefined) return; L.setLog(db, sheet.args.id, sheet.args.date, { minutes: Math.round(v || 0) }); done(); },
   histRange: f => { const a = readDate(f, 'from'), b = readDate(f, 'to'); if (a > b) return toast('تاریخ شروع بعد از پایان است.'); if (L.diff(a, b) > 91) toast('فقط ۹۲ روز اول نمایش داده می‌شود.'); ui.histFrom = a; ui.histTo = b; render(); },
   repRange: f => { const a = readDate(f, 'from'), b = readDate(f, 'to'); if (a > b) return toast('تاریخ شروع بعد از پایان است.'); ui.rFrom = a; ui.rTo = b; render(); },
   act: f => {
     const old = sheet.args.id && by(db.activities, sheet.args.id);
     const name = f.elements.name.value.trim(), type = f.type.value;
     const days = type === 'days' ? [...f.querySelectorAll('[name=day]:checked')].map(x => +x.value) : [];
-    const n = type === 'weekly' ? Math.max(1, Math.min(7, Math.round(+f.n.value || 1))) : 1;
-    const start = old ? old.start : readDate(f, 'start'), end = readDate(f, 'end');
+    const raw = type === 'weekly' ? readNum(f.n, 1, 7) : 1;
+    if (raw === undefined) return;
+    const n = Math.round(raw || 1);
+    const start = readDate(f, 'start'), end = readDate(f, 'end');
     if (!name) return toast('عنوان را بنویس.');
     if (type === 'days' && !days.length) return toast('حداقل یک روز را انتخاب کن.');
     if (end && end < start) return toast('تاریخ پایان قبل از شروع است.');
     const next = { type, days, n };
-    if (old) { L.changeSchedule(old, next, today()); Object.assign(old, { name, areaId: f.areaId.value || null, end }); }
+    if (old) { if (start !== old.start) L.setStart(old, start); L.changeSchedule(old, next, today());Object.assign(old, { name, areaId: f.areaId.value || null, end }); }
     else db.activities.push({ id: uid(), name, areaId: f.areaId.value || null, start, end, archivedOn: null, pauses: [], schedules: [Object.assign({ from: start }, next)] });
     done();
   },
@@ -477,10 +522,16 @@ const forms = {
   },
   goal: f => {
     const old = sheet.args.id && by(db.goals, sheet.args.id);
+    const weight = readNum(f.weight, 0.1, 1000);
+    if (weight === undefined) return;
     const v = { name: f.elements.name.value.trim(), parentId: f.parentId.value || null, areaId: f.areaId.value || null,
-      weight: +f.weight.value > 0 ? +f.weight.value : null, target: readDate(f, 'target') };
+      weight, target: readDate(f, 'target') };
     if (!v.name) return toast('عنوان را بنویس.');
-    if (f.manual) v.manual = Math.max(0, Math.min(100, +f.manual.value || 0));
+    if (f.manual) {
+      const m = readNum(f.manual, 0, 100);
+      if (m === undefined) return;
+      v.manual = m || 0;
+    }
     if (old) Object.assign(old, v); else db.goals.push(Object.assign({ id: uid(), manual: 0, archived: false }, v));
     done();
   },
