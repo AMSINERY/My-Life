@@ -36,6 +36,11 @@ button.card.plain{padding:12px;background:var(--card)}
 .grid2,.grid3{display:grid;gap:8px;grid-template-columns:repeat(2,minmax(0,1fr))}
 .grid3{grid-template-columns:repeat(3,minmax(0,1fr))}
 .grid3>.card{margin:0;padding:10px}
+.summary{display:flex;justify-content:space-between;gap:6px;font-size:12px}
+.summary b{font-size:16px}
+.card.summary>*+*{margin-top:0}
+.status .main{grid-column:1/-1;min-height:56px;font-size:17px}
+.status .btn{padding:6px}
 .btn,.notice,.chip{min-height:44px;border:1px solid var(--line);border-radius:12px;background:var(--card);padding:6px 14px}
 .primary{background:var(--accent)!important;color:var(--on)!important;border-color:var(--accent)!important}
 .wide{display:block;width:100%;margin-top:8px;text-align:center}
@@ -46,20 +51,22 @@ button.card.plain{padding:12px;background:var(--card)}
 .icon.bare{border:0;background:none}
 .notice{display:flex;justify-content:space-between;align-items:center;width:100%;border-style:dashed;font-size:13px}
 .notice b{color:var(--accent)}
-.chips{display:flex;gap:6px;overflow-x:auto}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
 .chip{flex:1 0 auto}
 .chip.on{background:var(--accent);color:var(--on)}
 .st{flex:none;width:44px;height:44px;border:0;border-radius:12px;font-size:19px;display:inline-flex;align-items:center;justify-content:center}
 .st.small{width:100%;height:40px;border-radius:8px;font-size:15px;padding:0}
-.st-none,.st-done,.st-partial,.st-missed{color:#fff!important}
-.st-none{background:#636B74}.st-done{background:#1B7A4B}.st-partial{background:#A85700}.st-missed{background:#B3362B}
+.st-done,.st-partial,.st-missed{color:#fff!important}
+.st-none{background:transparent;border:2px solid #7A828B;color:var(--muted)!important}.st-done{background:#1B7A4B}.st-partial{background:#A85700}.st-missed{background:#B3362B}
 .st-free{background:var(--line)}
 .st-off{border:1px dashed var(--muted)}
 .picked{outline:3px solid var(--ink);outline-offset:1px}
 .pri{font-size:12px;font-weight:700;flex:none}
 .p-urgent{color:var(--red)}
 .hist{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px}
-.cell{text-align:center}
+.cell{display:flex;flex-direction:column;text-align:center}
+.cell.now{outline:2px solid var(--accent);outline-offset:1px;border-radius:8px}
+.cell.now small{color:var(--accent);font-weight:700}
 .cell small{font-size:10px}
 .bar{display:block;height:6px;border-radius:3px;background:var(--line);margin-top:4px}
 .bar i{display:block;height:6px;border-radius:3px;background:var(--accent)}
@@ -68,10 +75,11 @@ button.card.plain{padding:12px;background:var(--card)}
 .cal{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:2px;text-align:center;padding:8px}
 .cal>*+*{margin-top:0}
 .day{height:48px;border:0;border-radius:10px;background:none;padding:0;line-height:1.2}
-.day small{height:14px;color:inherit}
+.day small{height:18px;font-size:15px;font-weight:700;color:inherit}
+.day.t-done{background:rgba(27,122,75,.28)}.day.t-partial{background:rgba(214,120,0,.28)}.day.t-missed{background:rgba(196,54,43,.28)}.day.t-none{background:rgba(122,130,139,.18)}
 .day.future{color:var(--muted)}
 .day.today{box-shadow:inset 0 0 0 2px var(--accent)}
-.day.on{background:var(--accent);color:var(--on)}
+.day.day.on{background:var(--accent);color:var(--on)}
 .field{display:block;font-size:13px}
 .field>span{display:block}
 .jdate{display:grid;grid-template-columns:1fr 1.5fr 1.2fr;gap:6px}
@@ -91,6 +99,6 @@ nav button.on{color:var(--accent);font-weight:700}
 #sheet{position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:flex-end;justify-content:center;z-index:2}
 .panel{background:var(--bg);width:100%;max-width:640px;max-height:92dvh;display:flex;flex-direction:column;border-radius:20px 20px 0 0;padding:4px 16px calc(env(safe-area-inset-bottom) + 16px)}
 .panel>.link{align-self:flex-end}
-#sheetBody{overflow-y:auto;min-height:0}
+#sheetBody{overflow-y:auto;min-height:0;padding:0 4px;margin:0 -4px}
 #toast{position:fixed;z-index:3;left:16px;right:16px;bottom:calc(env(safe-area-inset-bottom) + 72px);background:var(--ink);color:var(--bg);border-radius:12px;padding:10px 14px;text-align:center;font-size:13px}
 #toast button{min-height:44px;border:1px solid var(--bg);border-radius:10px;background:none;color:var(--bg);padding:0 12px}

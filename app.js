@@ -85,7 +85,7 @@ const planText = a => {
   return describe(now) + (last !== now && last.from > today() ? ` (از ${dLabel(last.from)}: ${describe(last)})` : '');
 };
 /* ورودی عددی که رقم فارسی را هم قبول می‌کند */
-const numInput = (name, value, decimal) => `<input name="${name}" type="text" inputmode="${decimal ? 'decimal' : 'numeric'}" autocomplete="off" value="${value == null ? '' : value}">`;
+const numInput = (name, value, decimal) => `<input name="${name}" type="text" inputmode="${decimal ? 'decimal' : 'numeric'}" autocomplete="off" value="${value == null ? '' : fa(value)}">`;
 function readNum(el, lo, hi) {
   const v = L.toNumber(el.value);
   if (v === null) return null;
@@ -125,15 +125,17 @@ views.home = () => {
   const goals = db.goals.filter(g => !g.parentId && !g.archived && L.percent(db, g) < 100).slice(0, 3);
   const last = db.settings.lastBackupAt;
   const hasData = db.activities.length + db.tasks.length + db.goals.length > 0;
+  const hot = tasks.filter(t => t.priority === 'urgent' || L.isOverdue(t, d, clock()));
+  const rest = tasks.filter(t => !hot.includes(t));
+  const backupDue = hasData && !db.timer && (!last || L.diff(last, d) >= 7);
   return `<header><div class="grow"><small>${dFull(d)}</small><h1>امروز</h1></div>
 <button class="round" data-act="go" data-v="settings" aria-label="تنظیمات">⚙</button><button class="round primary" data-act="add" aria-label="افزودن">+</button></header>
-${hasData && !db.timer && (!last || L.diff(last, d) >= 7) ? `<button class="notice" data-act="go" data-v="settings"><span>${last ? fa(L.diff(last, d)) + ' روز است پشتیبان نگرفته‌ای' : 'هنوز پشتیبان نگرفته‌ای'}</span><b>پشتیبان‌گیری ‹</b></button>` : ''}
-<div class="grid3"><div class="card"><b class="big">${fa(logged)}/${fa(acts.length)}</b><small>فعالیت ثبت‌شده</small></div>
-<div class="card"><b class="big">${hm(mins)}</b><small>زمان امروز</small></div>
-<div class="card"><b class="big">${pctText(week.completion)}</b><small>تکمیل ۷ روز</small></div></div>
+<div class="card summary"><span><b>${fa(logged)}/${fa(acts.length)}</b> ثبت‌شده</span><span><b>${hm(mins)}</b> زمان</span><span><b>${pctText(week.completion)}</b> تکمیل ۷ روز</span></div>
+${backupDue ? `<button class="notice" data-act="go" data-v="settings"><span>${last ? fa(L.diff(last, d)) + ' روز است پشتیبان نگرفته‌ای' : 'هنوز پشتیبان نگرفته‌ای'}</span><b>پشتیبان‌گیری ‹</b></button>` : ''}
+${hot.length ? '<h2>فوری و عقب‌افتاده</h2>' + hot.map(taskRow).join('') : ''}
 <h2>فعالیت‌های امروز</h2>${acts.map(a => actRow(a, d, true)).join('') || emptyMsg('برای امروز فعالیتی در برنامه نیست.')}
-<div class="between"><h2>وظایف امروز، عقب‌افتاده و فوری</h2><button class="link" data-act="go" data-v="tasks">همهٔ وظایف ‹</button></div>
-${tasks.map(taskRow).join('') || emptyMsg('وظیفهٔ بازی برای امروز نداری.')}
+<div class="between"><h2>وظایف امروز</h2><button class="link" data-act="go" data-v="tasks">همهٔ وظایف ‹</button></div>
+${rest.map(taskRow).join('') || emptyMsg(hot.length ? 'وظیفهٔ دیگری برای امروز نداری.' : 'وظیفهٔ بازی برای امروز نداری.')}
 ${goals.length ? '<h2>اهداف در حال پیشرفت</h2>' + goals.map(g => `<button class="card plain block" data-act="go" data-v="goals"><span class="between"><span>${esc(g.name)}</span><b>${fa(L.percent(db, g))}٪</b></span>${bar(L.percent(db, g))}</button>`).join('') : ''}`;
 };
 
@@ -158,7 +160,7 @@ ${chips('hist', [[7, '۷ روز'], [14, '۱۴ روز'], [30, '۳۰ روز'], ['c
 ${ui.hist === 'custom' ? `<form data-form="histRange" class="card">${field('از', jdate('from', from))}${field('تا', jdate('to', to))}<button class="btn">نمایش (حداکثر ۹۲ روز)</button></form>` : ''}
 ${list.map(a => `<div class="card"><div class="between"><div><b>${esc(a.name)}</b><small>${esc(planText(a))} · ${esc(areaName(a.areaId))}${L.isPaused(a, d) ? ' · متوقف' : ''}</small></div>
 <button class="icon" data-act="editAct" data-id="${a.id}" aria-label="ویرایش ${esc(a.name)}">⋯</button></div>
-<div class="hist">${dates.map(x => `<div class="cell">${L.isScheduled(a, x) || L.getLog(db, a.id, x).status
+<div class="hist">${dates.map(x => `<div class="cell${x === d ? ' now' : ''}"><small>${SHORT[L.dow(x)]}</small>${L.isScheduled(a, x) || L.getLog(db, a.id, x).status
     ? (L.sched(a, x).type === 'weekly' && !L.getLog(db, a.id, x).status ? `<button class="st small st-free" data-act="log" data-id="${a.id}" data-date="${x}" aria-label="${dLabel(x)}: روز آزاد"></button>` : statusBtn(a, x, true))
     : '<span class="st small st-off" title="خارج از برنامه"></span>'}<small>${fa(L.jal(x).d)}</small></div>`).join('')}</div></div>`).join('')
     || emptyMsg(ui.showArchived ? 'فعالیت بایگانی‌شده‌ای نیست.' : 'اولین فعالیت تکراری‌ات را اضافه کن.')}
@@ -244,14 +246,15 @@ views.calendar = () => {
   const mark = x => {
     if (x <= d) {
       const st = db.activities.filter(a => L.isScheduled(a, x) && (L.sched(a, x).type !== 'weekly' || L.getLog(db, a.id, x).status)).map(a => L.getLog(db, a.id, x).status);
-      if (st.length) return st.every(s => s === 'done') ? '✓' : st.some(s => !s) ? '–' : st.every(s => s === 'missed') ? '✕' : '◐';
+      const k = st.every(s => s === 'done') ? 'done' : st.some(s => !s) ? 'none' : st.every(s => s === 'missed') ? 'missed' : 'partial';
+      if (st.length) return [ST[k][1], k];
     }
-    return db.tasks.some(t => t.date === x && !t.doneAt) ? '•' : '';
+    return [db.tasks.some(t => t.date === x && !t.doneAt) ? '•' : '', ''];
   };
   const acts = db.activities.filter(a => L.isScheduled(a, sel));
   const tasks = sortTasks(db.tasks.filter(t => t.date === sel));
   return `<header><h1 class="grow">${MONTHS[j.m - 1]} ${fa(j.y)}</h1><button class="icon" data-act="month" data-v="-1" aria-label="ماه قبل">›</button><button class="btn" data-act="today">امروز</button><button class="icon" data-act="month" data-v="1" aria-label="ماه بعد">‹</button></header>
-<div class="card cal">${SHORT.map(s => `<small>${s}</small>`).join('')}${'<span></span>'.repeat(L.dow(month))}${days.map(x => `<button class="day${x === sel ? ' on' : ''}${x === d ? ' today' : ''}${x > d ? ' future' : ''}" data-act="day" data-v="${x}" aria-label="${dFull(x)}">${fa(L.jal(x).d)}<small>${mark(x)}</small></button>`).join('')}</div>
+<div class="card cal">${SHORT.map(s => `<small>${s}</small>`).join('')}${'<span></span>'.repeat(L.dow(month))}${days.map(x => `<button class="day${x === sel ? ' on' : ''}${x === d ? ' today' : ''}${x > d ? ' future' : ''}${mark(x)[1] ? ' t-' + mark(x)[1] : ''}" data-act="day" data-v="${x}" aria-label="${dFull(x)}">${fa(L.jal(x).d)}<small>${mark(x)[0]}</small></button>`).join('')}</div>
 <p class="muted">✓ همه انجام‌شده · ✕ همه انجام‌نشده · ◐ ترکیبی · – ثبت‌نشده دارد · • مهلت وظیفه</p>
 <h2>${dFull(sel)}</h2>
 ${sel > d ? '<p class="muted">این روز هنوز نرسیده است؛ فقط برنامه و مهلت‌ها نمایش داده می‌شود.</p>' + (acts.map(a => `<div class="card">${esc(a.name)}<small>${esc(planText(a))}</small></div>`).join('')) : acts.map(a => actRow(a, sel, false)).join('')}
@@ -271,10 +274,11 @@ const sheets = {};
 sheets.log = ({ id, date }) => {
   const a = by(db.activities, id), log = L.getLog(db, id, date);
   return `<h2>${esc(a.name)} · ${dLabel(date)}</h2>
-<div class="grid2">${Object.keys(ST).map(k => `<button class="btn st-${k}${(log.status || 'none') === k ? ' picked' : ''}" data-act="setStatus" data-v="${k}">${ST[k][1]} ${ST[k][0]}</button>`).join('')}</div>
-<form data-form="minutes">${field('مجموع زمان این روز (دقیقه)', numInput('minutes', log.minutes || ''))}
+<form data-form="minutes">${field('مجموع زمان این روز (دقیقه، اختیاری)', numInput('minutes', log.minutes ? fa(log.minutes) : ''))}
 <div class="chips">${[15, 30, 60].map(n => `<button type="button" class="chip" data-act="plus" data-v="${n}">+${fa(n)}</button>`).join('')}</div>
-<button class="btn primary wide">ذخیرهٔ زمان</button></form>`;
+<h2>ثبت وضعیت و بستن</h2>
+<div class="grid3 status">${['done', 'partial', 'missed', 'none'].map(k => `<button type="button" class="btn st-${k}${k === 'done' ? ' main' : ''}${(log.status || 'none') === k ? ' picked' : ''}" data-act="setStatus" data-v="${k}">${ST[k][1]} ${ST[k][0]}</button>`).join('')}</div>
+<button class="link">فقط ذخیرهٔ زمان</button></form>`;
 };
 sheets.add = () => `<h2>مورد جدید</h2><button class="btn wide" data-act="addAct">فعالیت تکراری</button><button class="btn wide" data-act="addTask">وظیفه</button><button class="btn wide" data-act="addGoal">هدف</button>`;
 sheets.act = ({ id }) => {
@@ -423,7 +427,7 @@ const acts = {
     L.setLog(db, sheet.args.id, sheet.args.date, { minutes: Math.round(v || 0) });
     setStatus(sheet.args.id, sheet.args.date, b.dataset.v === 'none' ? null : b.dataset.v); done();
   },
-  plus: b => { const el = $('#sheetBody [name=minutes]'); el.value = Math.min(1440, (L.toNumber(el.value) || 0) + +b.dataset.v); },
+  plus: b => { const el = $('#sheetBody [name=minutes]'); el.value = fa(Math.min(1440, (L.toNumber(el.value) || 0) + +b.dataset.v)); },
   undoTask: b => { const t = by(db.tasks, b.dataset.id); if (t) t.doneAt = null; $('#toast').hidden = true; commit(); },
   deleteAct: () => {
     const id = sheet.args.id;
