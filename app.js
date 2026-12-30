@@ -19,7 +19,7 @@ const by = (list, id) => list.find(x => x.id === id);
 const areaName = id => (by(db.areas, id) || {}).name || 'بدون حوزه';
 
 let db, view = 'home', sheet = null, restored = false;
-const ui = { hist: 7, histFrom: null, histTo: null, showArchived: false, taskFilter: 'today', area: '', range: 'week', rFrom: null, rTo: null, rArea: '', rType: '', rStatus: '', month: null, day: null, closed: new Set() };
+const ui = { hist: 7, histFrom: null, histTo: null, showArchived: false, taskFilter: 'today', area: '', range: 'week', rFrom: null, rTo: null, rArea: '', rType: '', rStatus: '', month: null, day: null, closed: new Set(), showFilters: false };
 
 /* ---------- ذخیره‌سازی (IndexedDB) ---------- */
 let idb;
@@ -123,15 +123,11 @@ views.home = () => {
   const week = L.stats(db, L.add(d, -6), d, d);
   const tasks = sortTasks(db.tasks.filter(t => !t.doneAt && (t.date <= d || t.priority === 'urgent')));
   const goals = db.goals.filter(g => !g.parentId && !g.archived && L.percent(db, g) < 100).slice(0, 3);
-  const last = db.settings.lastBackupAt;
-  const hasData = db.activities.length + db.tasks.length + db.goals.length > 0;
   const hot = tasks.filter(t => t.priority === 'urgent' || L.isOverdue(t, d, clock()));
   const rest = tasks.filter(t => !hot.includes(t));
-  const backupDue = hasData && !db.timer && (!last || L.diff(last, d) >= 7);
   return `<header><div class="grow"><small>${dFull(d)}</small><h1>امروز</h1></div>
-<button class="round" data-act="go" data-v="settings" aria-label="تنظیمات">⚙</button><button class="round primary" data-act="add" aria-label="افزودن">+</button></header>
+<button class="round" data-act="go" data-v="settings" aria-label="تنظیمات">⚙</button></header>
 <div class="card summary"><span><b>${fa(logged)}/${fa(acts.length)}</b> ثبت‌شده</span><span><b>${hm(mins)}</b> زمان</span><span><b>${pctText(week.completion)}</b> تکمیل ۷ روز</span></div>
-${backupDue ? `<button class="notice" data-act="go" data-v="settings"><span>${last ? fa(L.diff(last, d)) + ' روز است پشتیبان نگرفته‌ای' : 'هنوز پشتیبان نگرفته‌ای'}</span><b>پشتیبان‌گیری ‹</b></button>` : ''}
 ${hot.length ? '<h2>فوری و عقب‌افتاده</h2>' + hot.map(taskRow).join('') : ''}
 <h2>فعالیت‌های امروز</h2>${acts.map(a => actRow(a, d, true)).join('') || emptyMsg('برای امروز فعالیتی در برنامه نیست.')}
 <div class="between"><h2>وظایف امروز</h2><button class="link" data-act="go" data-v="tasks">همهٔ وظایف ‹</button></div>
@@ -158,7 +154,7 @@ views.acts = () => {
   return `<header><h1 class="grow">فعالیت‌ها</h1><button class="btn primary" data-act="addAct">+ فعالیت</button></header>
 ${chips('hist', [[7, '۷ روز'], [14, '۱۴ روز'], [30, '۳۰ روز'], ['custom', 'دلخواه']], ui.hist)}
 ${ui.hist === 'custom' ? `<form data-form="histRange" class="card">${field('از', jdate('from', from))}${field('تا', jdate('to', to))}<button class="btn">نمایش (حداکثر ۹۲ روز)</button></form>` : ''}
-${list.map(a => `<div class="card"><div class="between"><div><b>${esc(a.name)}</b><small>${esc(planText(a))} · ${esc(areaName(a.areaId))}${L.isPaused(a, d) ? ' · متوقف' : ''}</small></div>
+${list.map(a => `<div class="card acard"><div class="between"><div><b>${esc(a.name)}</b><small>${esc(planText(a))} · ${esc(areaName(a.areaId))}${L.isPaused(a, d) ? ' · متوقف' : ''}</small></div>
 <button class="icon" data-act="editAct" data-id="${a.id}" aria-label="ویرایش ${esc(a.name)}">⋯</button></div>
 <div class="hist">${dates.map(x => `<div class="cell${x === d ? ' now' : ''}"><small>${SHORT[L.dow(x)]}</small>${L.isScheduled(a, x) || L.getLog(db, a.id, x).status
     ? (L.sched(a, x).type === 'weekly' && !L.getLog(db, a.id, x).status ? `<button class="st small st-free" data-act="log" data-id="${a.id}" data-date="${x}" aria-label="${dLabel(x)}: روز آزاد"></button>` : statusBtn(a, x, true))
@@ -206,6 +202,13 @@ function range() {
   if (ui.range === 'year') { const y = L.jal(d).y; return [L.fromJal(y, 1, 1), L.fromJal(y, 12, 30)]; }
   return [ui.rFrom || L.add(d, -29), ui.rTo || d];
 }
+function trend(d, filter) {
+  const weeks = [7, 6, 5, 4, 3, 2, 1, 0].map(k => {
+    const ws = L.add(L.weekStart(d), -7 * k);
+    return { ws, v: L.stats(db, ws, L.add(ws, 6), d, filter).completion };
+  });
+  return `<div class="card"><h2>روند نرخ تکمیل، ۸ هفتهٔ اخیر</h2><div class="trend">${weeks.map((w, i) => `<div aria-label="هفتهٔ ${dLabel(w.ws)}: ${pctText(w.v)}"><small>${w.v == null ? '—' : fa(w.v)}</small><span><i style="height:${w.v || 0}%"></i></span><small>${i === 7 ? 'اکنون' : fa(L.jal(w.ws).m) + '/' + fa(L.jal(w.ws).d)}</small></div>`).join('')}</div><small>درصد تکمیل؛ زیر هر ستون تاریخ شنبهٔ آن هفته</small></div>`;
+}
 views.reports = () => {
   const d = today(), [from, to] = range(), filter = { areaId: ui.rArea, type: ui.rType };
   const s = L.stats(db, from, to, d, filter);
@@ -225,7 +228,8 @@ views.reports = () => {
   return `<h1>گزارش‌ها</h1>${chips('range', [['day', 'روز'], ['week', 'هفته'], ['month', 'ماه'], ['year', 'سال'], ['custom', 'دلخواه']], ui.range)}
 <p class="muted">${dLabel(from)} ${fa(L.jal(from).y)} تا ${dLabel(to)} ${fa(L.jal(to).y)}</p>
 ${ui.range === 'custom' ? `<form data-form="repRange" class="card">${field('از', jdate('from', from))}${field('تا', jdate('to', to))}<button class="btn">نمایش</button></form>` : ''}
-<div class="grid3">${field('حوزه', `<select data-change="rArea">${areaOpts(ui.rArea, 'همه')}</select>`)}
+<button class="btn wide" data-act="filters" aria-expanded="${ui.showFilters}">فیلتر${[ui.rArea, ui.rType, ui.rStatus].filter(Boolean).length ? ` (${fa([ui.rArea, ui.rType, ui.rStatus].filter(Boolean).length)} فعال)` : ''} ${ui.showFilters ? '▴' : '▾'}</button>
+<div class="grid3"${ui.showFilters ? '' : ' hidden'}>${field('حوزه', `<select data-change="rArea">${areaOpts(ui.rArea, 'همه')}</select>`)}
 ${field('نوع برنامه', `<select data-change="rType">${opts([['', 'همه'], ['daily', 'هر روز'], ['days', 'روزهای مشخص'], ['weekly', 'چندبار در هفته']], ui.rType)}</select>`)}
 ${field('وضعیت', `<select data-change="rStatus">${opts([['', 'همه'], ...Object.entries(names)], ui.rStatus)}</select>`)}</div>
 ${ui.rStatus ? `<div class="card"><b class="big">${fa(s[ui.rStatus])}</b><span>مورد «${names[ui.rStatus]}» در این بازه</span></div>` : ''}
@@ -234,6 +238,7 @@ ${metric(pctText(s.partialRate), 'نرخ نیمه‌کاره', `${fa(s.partial)}
 ${metric(pctText(s.coverage), 'پوشش ثبت', `${fa(s.recorded)} از ${fa(s.due)} موعدرسیده`)}
 ${metric(hm(s.minutes), 'زمان صرف‌شده', 'ساعت:دقیقه')}</div>
 ${s.unrecorded ? `<div class="card">${fa(s.unrecorded)} مورد ثبت‌نشده است و در نرخ تکمیل حساب نشده. <button class="link" data-act="go" data-v="calendar">ثبت آن‌ها ‹</button></div>` : ''}
+${trend(d, filter)}
 <div class="card"><h2>زمان به تفکیک فعالیت</h2>${s.byActivity.map(x => `<div class="between"><span>${esc(x.name)}</span><span>${hm(x.minutes)}</span></div>${bar(x.minutes * 100 / max)}`).join('') || emptyMsg('زمانی ثبت نشده است.')}</div>
 <div class="card"><h2>زمان به تفکیک حوزه</h2>${Object.entries(perArea).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<div class="between"><span>${esc(k)}</span><span>${hm(v)}</span></div>`).join('') || emptyMsg('زمانی ثبت نشده است.')}</div>
 <div class="card">وظایف با مهلت در این بازه: ${fa(tasksDue.filter(t => t.doneAt).length)} انجام‌شده از ${fa(tasksDue.length)}</div>`;
@@ -264,6 +269,7 @@ ${tasks.map(taskRow).join('')}${!acts.length && !tasks.length ? emptyMsg('مور
 views.settings = () => `<header><button class="link" data-act="go" data-v="home">› داشبورد</button></header><h1>تنظیمات</h1>
 <div class="card">${field('تم', `<select data-change="theme">${opts([['auto', 'مطابق گوشی'], ['light', 'روشن'], ['dark', 'تاریک']], db.settings.theme)}</select>`)}</div>
 <div class="card"><h2>پشتیبان‌گیری</h2><p class="muted">آخرین پشتیبان: ${db.settings.lastBackupAt ? dFull(db.settings.lastBackupAt) : 'هنوز گرفته نشده'}</p>
+${!db.settings.lastBackupAt || L.diff(db.settings.lastBackupAt, today()) >= 7 ? '<p class="red">وقت پشتیبان‌گیری است (هفته‌ای یک بار).</p>' : ''}
 <button class="btn primary wide" data-act="backup">ساخت فایل پشتیبان</button>
 <label class="btn wide file">بازیابی از فایل<input type="file" accept=".json,application/json" data-change="restore"></label>
 ${restored ? '<button class="btn wide" data-act="undo">برگرداندن اطلاعاتِ قبل از آخرین بازیابی</button>' : ''}</div>
@@ -302,9 +308,11 @@ sheets.task = ({ id }) => {
 ${field('عنوان', `<input name="title" required maxlength="200" value="${esc(t && t.title)}">`)}
 ${field('اولویت', `<select name="priority">${opts(Object.entries(PR), t ? t.priority : 'medium')}</select>`)}
 ${field('تاریخ مهلت', jdate('date', t ? t.date : today()))}
+<div class="chips">${[['امروز', 0], ['فردا', 1], ['پنج‌شنبه', (5 - L.dow(today()) + 7) % 7]].map(([n, k]) => `<button type="button" class="chip" data-act="due" data-v="${L.add(today(), k)}">${n}</button>`).join('')}</div>
 ${field('ساعت مهلت', `<input name="time" type="time" required value="${t ? t.time : '18:00'}">`)}
+<details${t ? (t.areaId || t.goalId ? ' open' : '') : (ui.area ? ' open' : '')}><summary>بیشتر: حوزه و هدف</summary>
 ${field('حوزه', `<select name="areaId">${areaOpts(t ? t.areaId : ui.area)}</select>`)}
-${field('هدف مرتبط (اختیاری)', `<select name="goalId">${opts([['', 'بدون هدف'], ...db.goals.filter(g => !g.archived || (t && g.id === t.goalId)).map(g => [g.id, g.name])], t && t.goalId)}</select>`)}
+${field('هدف مرتبط (اختیاری)', `<select name="goalId">${opts([['', 'بدون هدف'], ...db.goals.filter(g => !g.archived || (t && g.id === t.goalId)).map(g => [g.id, g.name])], t && t.goalId)}</select>`)}</details>
 <button class="btn primary wide">ذخیره</button></form>${t ? '<button class="btn wide danger" data-act="deleteTask">حذف وظیفه</button>' : ''}`;
 };
 sheets.goal = ({ id, parentId }) => {
@@ -344,6 +352,9 @@ function render() {
   document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.v === view));
   const t = $('#timer');
   t.hidden = !db.timer;
+  $('#fab').hidden = view !== 'home';
+  main.classList.toggle('has-fab', view === 'home');
+  document.body.classList.toggle('timing', !!db.timer);
   if (db.timer) { $('#timerName').textContent = 'تایمر ' + by(db.activities, db.timer.actId).name; tick(); }
 }
 function tick() {
@@ -428,6 +439,11 @@ const acts = {
     setStatus(sheet.args.id, sheet.args.date, b.dataset.v === 'none' ? null : b.dataset.v); done();
   },
   plus: b => { const el = $('#sheetBody [name=minutes]'); el.value = fa(Math.min(1440, (L.toNumber(el.value) || 0) + +b.dataset.v)); },
+  due: b => {
+    const j = L.jal(b.dataset.v), f = $('#sheetBody form');
+    f.date_y.value = j.y; f.date_m.value = j.m; f.date_d.value = j.d;
+  },
+  filters: () => { ui.showFilters = !ui.showFilters; render(); },
   undoTask: b => { const t = by(db.tasks, b.dataset.id); if (t) t.doneAt = null; $('#toast').hidden = true; commit(); },
   deleteAct: () => {
     const id = sheet.args.id;
