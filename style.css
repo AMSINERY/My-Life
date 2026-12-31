@@ -169,3 +169,7 @@ button:disabled{opacity:.35}
 .check{display:flex;align-items:center;gap:8px;min-height:44px}
 .check input{width:24px;height:24px}
 .night{min-height:44px;width:100%}
+.round.alert{position:relative}
+.round.alert::after{content:'';position:absolute;top:5px;inset-inline-end:5px;width:10px;height:10px;border-radius:5px;background:var(--red)}
+#update{display:flex;justify-content:space-between;align-items:center;gap:8px;background:var(--ink);color:var(--bg);padding:6px 12px;font-size:13px}
+#update button{min-height:44px;border:1px solid var(--bg);border-radius:10px;background:none;color:var(--bg);padding:0 12px}

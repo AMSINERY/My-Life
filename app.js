@@ -1,5 +1,6 @@
 /* MY LIFE: رابط کاربری */
 'use strict';
+const APP_VERSION = 13; // همراه VERSION در sw.js بالا برود
 const $ = s => document.querySelector(s);
 const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fa = v => String(v).replace(/\d/g, d => '۰۱۲۳۴۵۶۷۸۹'[d]);
@@ -123,9 +124,16 @@ const anyRow = t => t.once ? onceRow(t) : taskRow(t);
 function sleepCard(date) {
   const x = db.sleep[date] || {}, n = L.sleepMins(x), now = date === today(), h = +clock().slice(0, 2);
   const text = x.bed || x.wake ? `${x.bed ? 'خواب ' + fa(x.bed) : 'ساعت خواب ثبت نشده'} · ${x.wake ? 'بیداری ' + fa(x.wake) : 'بیداری ثبت نشده'}` : 'ثبت نشده است';
+  const next = L.add(date, 1), tonight = now && (db.sleep[next] || {}).bed;
   const quick = now ? (!x.wake && h >= 4 && h < 15 ? '<button class="chip" data-act="wakeNow">☀️ الان بیدار شدم</button>' : '')
-    + (h >= 20 || h < 4 ? '<button class="chip" data-act="bedNow">🌙 الان می‌خوابم</button>' : '') : '';
-  return `<div class="card"><button class="plain block between" data-act="sleep" data-date="${date}"><span><b>${now ? 'خواب دیشب' : 'خواب شبِ قبل'}</b><small>${text}</small></span><span>${n ? `<b>${hm(n)}</b>` : '+ ثبت'}</span></button>${quick ? `<div class="chips">${quick}</div>` : ''}</div>`;
+    + (!tonight && (h >= 20 || (h < 4 && !x.bed)) ? '<button class="chip" data-act="bedNow">🌙 الان می‌خوابم</button>' : '') : '';
+  return `<div class="card"><button class="plain block between" data-act="sleep" data-date="${date}"><span><b>${now ? 'خواب دیشب' : 'خواب شبِ قبل'}</b><small>${text}</small></span><span>${n ? `<b>${hm(n)}</b>` : '+ ثبت'}</span></button>${tonight ? `<button class="plain block between" data-act="sleep" data-date="${next}"><small>🌙 خوابِ امشب ثبت شد: ${fa(tonight)}</small><small>ویرایش</small></button>` : ''}${quick ? `<div class="chips">${quick}</div>` : ''}</div>`;
+}
+const backupDue = () => !db.settings.lastBackupAt || L.diff(db.settings.lastBackupAt, today()) >= 7;
+/* دکمهٔ تنظیمات؛ نقطهٔ قرمز یعنی وقت پشتیبان‌گیری است */
+function gear() {
+  const due = backupDue() && !!(db.activities.length || db.tasks.length || db.goals.length || Object.keys(db.sleep).length);
+  return `<button class="round${due ? ' alert' : ''}" data-act="go" data-v="settings" aria-label="تنظیمات${due ? '، وقت پشتیبان‌گیری است' : ''}">⚙</button>`;
 }
 const prRank = { urgent: 0, high: 1, medium: 2, low: 3 };
 const sortTasks = l => l.sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time) || prRank[a.priority] - prRank[b.priority]);
@@ -136,7 +144,7 @@ const views = {};
 const PRESETS = ['مطالعه', 'ورزش', 'پیاده‌روی', 'یادگیری زبان'];
 function welcome(d) {
   const step = (n, act, title, sub) => `<button class="card row plain step" data-act="${act}"><i>${fa(n)}</i><span class="grow"><b>${title}</b><small>${sub}</small></span><span aria-hidden="true">‹</span></button>`;
-  return `<header><div class="grow"><small>${dFull(d)}</small><h1>خوش آمدی</h1></div><button class="round" data-act="go" data-v="settings" aria-label="تنظیمات">⚙</button></header>
+  return `<header><div class="grow"><small>${dFull(d)}</small><h1>خوش آمدی</h1></div>${gear()}</header>
 <p>MY LIFE کمکت می‌کند عادت‌ها، کارها و هدف‌هایت را یک‌جا دنبال کنی. از یکی از این‌ها شروع کن:</p>
 <div class="card"><h2>شروع سریع با یک لمس</h2><div class="chips">${PRESETS.map(n => `<button class="chip" data-act="preset" data-v="${n}">+ ${n}</button>`).join('')}</div><small>هر کدام به‌صورت «هر روز» اضافه می‌شود و بعداً قابل تغییر است.</small></div>
 ${step(1, 'addAct', 'اولین فعالیت تکراری', 'کاری که می‌خواهی عادت شود')}
@@ -151,14 +159,15 @@ views.home = () => {
   const met = acts.filter(a => { if (L.getLog(db, a.id, d).status || L.sched(a, d).type !== 'weekly') return false; const w = L.weekProgress(db, a, d); return w.items.filter(x => x.status === 'done').length >= w.quota; });
   const open_ = acts.filter(a => !closed_.includes(a) && !met.includes(a)), total = acts.length - met.length;
   const logged = acts.filter(a => L.getLog(db, a.id, d).status).length;
-  const mins = db.activities.reduce((n, a) => n + (L.getLog(db, a.id, d).minutes || 0), 0);
+  const mins = db.activities.reduce((n, a) => n + (L.getLog(db, a.id, d).minutes || 0), 0)
+    + db.tasks.reduce((n, t) => n + (t.date === d && t.minutes || 0), 0);
   const week = count(L.add(d, -6), d, d, {});
   const tasks = sortTasks(db.tasks.filter(t => !t.doneAt && (t.date <= d || t.priority === 'urgent')));
   const goals = db.goals.filter(g => !g.parentId && !g.archived && L.percent(db, g) < 100).slice(0, 3);
   const hot = tasks.filter(t => t.priority === 'urgent' || L.isOverdue(t, d, clock()));
   const rest = tasks.filter(t => !hot.includes(t));
   return `<header><div class="grow"><small>${dFull(d)}</small><h1>امروز</h1></div>
-<button class="round" data-act="go" data-v="settings" aria-label="تنظیمات">⚙</button></header>
+${gear()}</header>
 <div class="card"><div class="summary"><span><b>${fa(logged)} از ${fa(total)}</b> ثبت‌شده</span><span><b>${hm(mins)}</b> زمان</span><span><b>${pctText(week.pct)}</b> تکمیل ۷ روز</span></div>${total ? bar(logged * 100 / total) : ''}</div>
 ${sleepCard(d)}
 ${hot.length ? '<h2>فوری و عقب‌افتاده</h2>' + hot.map(anyRow).join('') : ''}
@@ -406,7 +415,8 @@ views.calendar = () => {
   for (let x = month; L.jal(x).m === j.m; x = L.add(x, 1)) days.push(x);
   const mark = x => {
     if (x <= d) {
-      const st = db.activities.filter(a => L.isScheduled(a, x) && (L.sched(a, x).type !== 'weekly' || L.getLog(db, a.id, x).status)).map(a => L.getLog(db, a.id, x).status);
+      const st = db.activities.filter(a => L.isScheduled(a, x) && (L.sched(a, x).type !== 'weekly' || L.getLog(db, a.id, x).status)).map(a => L.getLog(db, a.id, x).status)
+        .concat(db.tasks.filter(t => t.date === x).map(t => t.doneAt ? 'done' : null));
       const k = st.every(s => s === 'done') ? 'done' : st.some(s => !s) ? 'none' : st.every(s => s === 'missed') ? 'missed' : 'partial';
       if (st.length) return [ST[k][1], k];
     }
@@ -425,11 +435,12 @@ ${tasks.map(anyRow).join('')}${!acts.length && !tasks.length ? emptyMsg('مور�
 views.settings = () => `<header><button class="link" data-act="go" data-v="home">› داشبورد</button></header><h1>تنظیمات</h1>
 <div class="card">${field('تم', `<select data-change="theme">${opts([['auto', 'مطابق گوشی'], ['light', 'روشن'], ['dark', 'تاریک']], db.settings.theme)}</select>`)}</div>
 <div class="card"><h2>پشتیبان‌گیری</h2><p class="muted">آخرین پشتیبان: ${db.settings.lastBackupAt ? dFull(db.settings.lastBackupAt) : 'هنوز گرفته نشده'}</p>
-${!db.settings.lastBackupAt || L.diff(db.settings.lastBackupAt, today()) >= 7 ? '<p class="red">وقت پشتیبان‌گیری است (هفته‌ای یک بار).</p>' : ''}
+${backupDue() ? '<p class="red">وقت پشتیبان‌گیری است (هفته‌ای یک بار).</p>' : ''}
 <button class="btn primary wide" data-act="backup">ساخت فایل پشتیبان</button>
 <label class="btn wide file">بازیابی از فایل<input type="file" accept=".json,application/json" data-change="restore"></label>
 ${restored ? '<button class="btn wide" data-act="undo">برگرداندن اطلاعاتِ قبل از آخرین بازیابی</button>' : ''}</div>
-<div class="card muted">همهٔ اطلاعات فقط روی همین گوشی است. اگر برنامه یا دادهٔ مرورگر پاک شود، فقط فایل پشتیبان آن را برمی‌گرداند.</div>`;
+<div class="card muted">همهٔ اطلاعات فقط روی همین گوشی است. اگر برنامه یا دادهٔ مرورگر پاک شود، فقط فایل پشتیبان آن را برمی‌گرداند.</div>
+<p class="muted center">MY LIFE · نسخهٔ ${fa(APP_VERSION)}</p>`;
 
 /* ---------- پنل‌ها و فرم‌ها ---------- */
 const sheets = {};
@@ -643,6 +654,7 @@ const acts = {
   },
   timer: b => { db.timer = { actId: b.dataset.id, startedAt: Date.now() }; commit(); },
   stop: stopTimer,
+  reload: () => location.reload(),
   cancelTimer: () => { if (confirm('تایمر بدون ثبت زمان لغو شود؟')) { db.timer = null; commit(); } },
   taskFilter: b => { ui.taskFilter = b.dataset.v; render(); },
   hist: b => {
@@ -810,5 +822,10 @@ document.addEventListener('submit', e => { e.preventDefault(); forms[e.target.da
   setInterval(tick, 1000);
   let shown = today();
   document.addEventListener('visibilitychange', () => { if (!document.hidden && today() !== shown) { shown = today(); ui.day = ui.month = null; render(); } });
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator) {
+    const sw = navigator.serviceWorker;
+    let had = !!sw.controller; /* در نصب اول خبرِ «نسخهٔ جدید» لازم نیست */
+    sw.addEventListener('controllerchange', () => { if (had) $('#update').hidden = false; had = true; });
+    sw.register('sw.js').then(reg => document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); })).catch(() => {});
+  }
 })();
