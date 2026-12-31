@@ -190,6 +190,23 @@ function dayWork(db, date, today, filter = {}) {
   return { activities, tasks, actsDone, tasksDone, done: actsDone + tasksDone, total: activities.length + tasks.length };
 }
 
+/* ---------- خواب ----------
+   رکورد هر روز: ساعت خوابیدنِ شب قبل و ساعت بیدار شدنِ صبح همان روز */
+const mins = t => +t.slice(0, 2) * 60 + +t.slice(3);
+const clockText = m => pad(Math.floor(m / 60)) + ':' + pad(m % 60);
+const sleepMins = x => x && x.bed && x.wake ? (mins(x.wake) - mins(x.bed) + 1440) % 1440 || null : null;
+function setSleep(db, date, patch) {
+  const v = Object.assign({ bed: null, wake: null }, db.sleep[date], patch);
+  if (!v.bed && !v.wake) delete db.sleep[date]; else db.sleep[date] = v;
+}
+function sleepStats(db, from, to) {
+  const nights = Object.keys(db.sleep).filter(d => d >= from && d <= to).sort().map(d => Object.assign({ date: d, mins: sleepMins(db.sleep[d]) }, db.sleep[d]));
+  const avg = l => l.length ? Math.round(l.reduce((a, b) => a + b, 0) / l.length) : null;
+  /* ساعت خواب دو طرف نیمه‌شب است؛ میانگین را از ظهر به بعد می‌شماریم */
+  const bed = avg(nights.filter(n => n.bed).map(n => (mins(n.bed) + 720) % 1440)), wake = avg(nights.filter(n => n.wake).map(n => mins(n.wake)));
+  return { nights, avg: avg(nights.filter(n => n.mins).map(n => n.mins)), bed: bed == null ? null : clockText((bed + 720) % 1440), wake: wake == null ? null : clockText(wake) };
+}
+
 /* ---------- اهداف ---------- */
 const children = (db, id) => db.goals.filter(g => g.parentId === id && !g.archived);
 function progress(db, g) {
@@ -213,7 +230,7 @@ const isOverdue = (t, today, time) => !t.doneAt && (t.date < today || (t.date ==
 function empty() {
   const names = ['شغل و حرفه', 'آموزش و یادگیری', 'سلامتی و ورزش', 'امور مالی', 'روابط اجتماعی', 'تفریح و سرگرمی', 'پروژه‌های شخصی'];
   return { schemaVersion: SCHEMA, areas: names.map((name, i) => ({ id: 'area' + i, name, notes: '', archived: false })),
-    activities: [], logs: {}, goals: [], tasks: [], timer: null, settings: { theme: 'auto', lastBackupAt: null } };
+    activities: [], logs: {}, sleep: {}, goals: [], tasks: [], timer: null, settings: { theme: 'auto', lastBackupAt: null } };
 }
 const fail = m => { throw new Error(m); };
 const isId = v => typeof v === 'string' && /^[A-Za-z0-9_-]{1,60}$/.test(v);
@@ -243,16 +260,26 @@ function clean(d) {
       }))
     })),
     logs: {},
+    sleep: {},
     goals: list(d.goals, 'اهداف').map(g => ({ id: id(g.id, 'هدف'), parentId: optId(g.parentId), areaId: optId(g.areaId), name: str(g.name, 'نام هدف'),
       weight: g.weight == null ? null : num(g.weight, 0.01, 1000, 'وزن'), manual: num(g.manual, 0, 100, 'پیشرفت'), target: optDate(g.target), archived: !!g.archived })),
     tasks: list(d.tasks, 'وظایف').map(t => {
       need(PRIORITY.includes(t.priority), 'اولویت');
       need(/^([01]\d|2[0-3]):[0-5]\d$/.test(t.time), 'ساعت');
-      return { id: id(t.id, 'وظیفه'), title: str(t.title, 'عنوان'), priority: t.priority, date: date(t.date, 'مهلت'), time: t.time, areaId: optId(t.areaId), goalId: optId(t.goalId), doneAt: optDate(t.doneAt) };
+      return { id: id(t.id, 'وظیفه'), title: str(t.title, 'عنوان'), priority: t.priority, date: date(t.date, 'مهلت'), time: t.time, areaId: optId(t.areaId), goalId: optId(t.goalId), doneAt: optDate(t.doneAt),
+        once: !!t.once, minutes: t.minutes ? num(t.minutes, 0, 1440, 'زمان') : 0 };
     }),
     timer: null,
     settings: { theme: ['auto', 'light', 'dark'].includes(d.settings && d.settings.theme) ? d.settings.theme : 'auto', lastBackupAt: optDate(d.settings && d.settings.lastBackupAt) }
   };
+  /* پشتیبان‌های قبلی بخش خواب ندارند */
+  const sleep = d.sleep || {};
+  need(typeof sleep === 'object' && !Array.isArray(sleep), 'خواب');
+  const time = v => v == null || v === '' ? null : (need(typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v), 'ساعت خواب'), v);
+  for (const k of Object.keys(sleep)) {
+    need(isDate(k) && sleep[k], 'خواب');
+    out.sleep[k] = { bed: time(sleep[k].bed), wake: time(sleep[k].wake) };
+  }
   need(d.logs && typeof d.logs === 'object' && !Array.isArray(d.logs), 'سوابق');
   for (const k of Object.keys(d.logs)) {
     const [a, day] = k.split('|');
@@ -277,6 +304,6 @@ function readBackup(text) {
 }
 
 const L = { SCHEMA, add, diff, localISO, dow, weekStart, jal, fromJal, monthStart, nextMonth, prevMonth, sched, isLive, isPaused, isScheduled,
-  changeSchedule, dayWork, streak, setStart, toNumber, getLog, setLog, weekProgress, stats, children, progress, percent, subtree, isOverdue, empty, clean, makeBackup, readBackup };
+  changeSchedule, dayWork, streak, sleepMins, setSleep, sleepStats, setStart, toNumber, getLog, setLog, weekProgress, stats, children, progress, percent, subtree, isOverdue, empty, clean, makeBackup, readBackup };
 if (typeof module !== 'undefined') module.exports = L; else root.L = L;
 })(this);

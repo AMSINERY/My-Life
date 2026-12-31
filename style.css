@@ -168,3 +168,4 @@ button:disabled{opacity:.35}
 .detail>button.between{width:100%;min-height:44px}
 .check{display:flex;align-items:center;gap:8px;min-height:44px}
 .check input{width:24px;height:24px}
+.night{min-height:44px;width:100%}
