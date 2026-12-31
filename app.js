@@ -19,7 +19,7 @@ const by = (list, id) => list.find(x => x.id === id);
 const areaName = id => (by(db.areas, id) || {}).name || 'بدون حوزه';
 
 let db, view = 'home', sheet = null, restored = false;
-const ui = { hist: 7, histFrom: null, histTo: null, showArchived: false, taskFilter: 'today', area: '', range: 'week', off: 0, rFrom: null, rTo: null, rArea: '', rType: '', rStatus: '', month: null, day: null, closed: new Set(), showFilters: false };
+const ui = { hist: 7, histFrom: null, histTo: null, showArchived: false, taskFilter: 'today', area: '', range: 'week', off: 0, rFrom: null, rTo: null, rArea: '', rType: '', rStatus: '', col: null, month: null, day: null, closed: new Set(), showFilters: false };
 
 /* ---------- ذخیره‌سازی (IndexedDB) ---------- */
 let idb;
@@ -107,7 +107,7 @@ function taskRow(t) {
   const rel = t.date === today() ? 'امروز' : t.date === L.add(today(), -1) ? 'دیروز' : dLabel(t.date);
   const g = by(db.goals, t.goalId);
   return `<div class="card row"><input type="checkbox" data-change="task" data-id="${t.id}"${t.doneAt ? ' checked' : ''} aria-label="انجام شد: ${esc(t.title)}">
-<button class="grow plain" data-act="editTask" data-id="${t.id}"><b${t.doneAt ? ' class="struck"' : ''}>${esc(t.title)}</b><small${over ? ' class="red"' : ''}>${over ? 'عقب‌افتاده · ' : ''}${rel} ${fa(t.time)} · ${esc(g ? 'هدف: ' + g.name : areaName(t.areaId))}</small></button>
+<button class="grow plain" data-act="editTask" data-id="${t.id}"><b${t.doneAt ? ' class="struck"' : ''}>${esc(t.title)}</b><small${over ? ' class="red"' : ''}>${over ? 'عقب‌افتاده · ' : ''}${rel}${t.time === '23:59' ? '' : ' ' + fa(t.time)} · ${esc(g ? 'هدف: ' + g.name : areaName(t.areaId))}</small></button>
 <span class="pri p-${t.priority}">${PR[t.priority]}</span></div>`;
 }
 const prRank = { urgent: 0, high: 1, medium: 2, low: 3 };
@@ -135,14 +135,14 @@ views.home = () => {
   const open_ = acts.filter(a => !closed_.includes(a) && !met.includes(a)), total = acts.length - met.length;
   const logged = acts.filter(a => L.getLog(db, a.id, d).status).length;
   const mins = db.activities.reduce((n, a) => n + (L.getLog(db, a.id, d).minutes || 0), 0);
-  const week = L.stats(db, L.add(d, -6), d, d);
+  const week = count(L.add(d, -6), d, d, {});
   const tasks = sortTasks(db.tasks.filter(t => !t.doneAt && (t.date <= d || t.priority === 'urgent')));
   const goals = db.goals.filter(g => !g.parentId && !g.archived && L.percent(db, g) < 100).slice(0, 3);
   const hot = tasks.filter(t => t.priority === 'urgent' || L.isOverdue(t, d, clock()));
   const rest = tasks.filter(t => !hot.includes(t));
   return `<header><div class="grow"><small>${dFull(d)}</small><h1>امروز</h1></div>
 <button class="round" data-act="go" data-v="settings" aria-label="تنظیمات">⚙</button></header>
-<div class="card"><div class="summary"><span><b>${fa(logged)} از ${fa(total)}</b> ثبت‌شده</span><span><b>${hm(mins)}</b> زمان</span><span><b>${pctText(week.completion)}</b> تکمیل ۷ روز</span></div>${total ? bar(logged * 100 / total) : ''}</div>
+<div class="card"><div class="summary"><span><b>${fa(logged)} از ${fa(total)}</b> ثبت‌شده</span><span><b>${hm(mins)}</b> زمان</span><span><b>${pctText(week.pct)}</b> تکمیل ۷ روز</span></div>${total ? bar(logged * 100 / total) : ''}</div>
 ${hot.length ? '<h2>فوری و عقب‌افتاده</h2>' + hot.map(taskRow).join('') : ''}
 <h2>فعالیت‌های امروز</h2>${open_.map(a => actRow(a, d, true)).join('') || emptyMsg(acts.length ? 'همهٔ فعالیت‌های امروز ثبت شدند.' : 'برای امروز فعالیتی در برنامه نیست.')}
 ${met.length ? '<h2 class="muted">هدف این هفته کامل شد</h2>' + met.map(a => actRow(a, d, true)).join('') : ''}
@@ -168,12 +168,16 @@ views.acts = () => {
   const dates = [];
   for (let x = from; x <= to && dates.length < 92; x = L.add(x, 1)) dates.push(x);
   const list = db.activities.filter(a => ui.showArchived ? a.archivedOn : !a.archivedOn);
+  const once = sortTasks(db.tasks.filter(t => t.date === d));
   return `<header><h1 class="grow">فعالیت‌ها</h1></header>
+<div class="between"><h2>کارهای یک‌بارهٔ امروز</h2><button class="link" data-act="addOnce">+ کار یک‌باره</button></div>
+${once.map(taskRow).join('') || '<p class="muted">کاری که تکرار نمی‌شود را این‌جا اضافه کن.</p>'}
+<h2>فعالیت‌های تکراری</h2>
 ${chips('hist', [[7, '۷ روز'], [14, '۱۴ روز'], [30, '۳۰ روز'], ['custom', 'دلخواه']], ui.hist)}
 ${ui.hist === 'custom' ? `<form data-form="histRange" class="card">${field('از', jdate('from', from))}${field('تا', jdate('to', to))}<button class="btn">نمایش (حداکثر ۹۲ روز)</button></form>` : ''}
 ${list.map(a => `<div class="card acard"><div class="between"><div><b>${esc(a.name)}</b><small>${esc(planText(a))} · ${esc(areaName(a.areaId))}${L.isPaused(a, d) ? ' · متوقف' : ''}</small></div>
 <button class="icon" data-act="editAct" data-id="${a.id}" aria-label="ویرایش ${esc(a.name)}">⋯</button></div>
-<div class="hist">${dates.map(x => `<div class="cell${x === d ? ' now' : ''}"><small>${SHORT[L.dow(x)]}</small>${L.isScheduled(a, x) || L.getLog(db, a.id, x).status
+${dates.every(x => x < a.start) ? `<small>شروع از ${dLabel(a.start)} ${fa(L.jal(a.start).y)}</small>` : ''}<div class="hist">${dates.filter(x => x >= a.start).map(x => `<div class="cell${x === d ? ' now' : ''}"><small>${SHORT[L.dow(x)]}</small>${L.isScheduled(a, x) || L.getLog(db, a.id, x).status
     ? (L.sched(a, x).type === 'weekly' && !L.getLog(db, a.id, x).status ? `<button class="st small st-free" data-act="log" data-id="${a.id}" data-date="${x}" aria-label="${dLabel(x)}: روز آزاد"></button>` : statusBtn(a, x, true))
     : '<span class="st small st-off" title="خارج از برنامه"></span>'}<small>${fa(L.jal(x).d)}</small></div>`).join('')}</div></div>`).join('')
     || emptyMsg(ui.showArchived ? 'فعالیت بایگانی‌شده‌ای نیست.' : 'اولین فعالیت تکراری‌ات را اضافه کن.')}
@@ -226,110 +230,141 @@ function range(off = ui.off) {
     for (let k = 0; k < -off; k++) m = L.prevMonth(m);
     return [m, L.add(L.nextMonth(m), -1)];
   }
-  if (ui.range === 'year') { const y = L.jal(d).y + off; return [L.fromJal(y, 1, 1), L.fromJal(y, 12, 30)]; }
+  if (ui.range === 'year') { const y = L.jal(d).y + off; return [L.fromJal(y, 1, 1), L.add(L.fromJal(y + 1, 1, 1), -1)]; }
   return [ui.rFrom || L.add(d, -29), ui.rTo || d];
 }
 const STAT_NAMES = { done: 'انجام‌شده', partial: 'نیمه‌کاره', missed: 'انجام‌نشده', unrecorded: 'ثبت‌نشده' };
-const rate = items => { const rec = items.filter(x => x.status !== 'unrecorded'); return { n: rec.length, v: rec.length ? Math.round(rec.filter(x => x.status === 'done').length * 100 / rec.length) : null }; };
-/* نوار سهم چهار وضعیت */
-const stack = c => { const total = c.done + c.partial + c.missed + c.unrecorded; return `<span class="stack" aria-hidden="true">${Object.keys(STAT_NAMES).map(k => c[k] ? `<i class="s-${k}" style="width:${c[k] * 100 / total}%"></i>` : '').join('')}</span>`; };
-const countText = c => Object.keys(STAT_NAMES).filter(k => c[k]).map(k => `${fa(c[k])} ${STAT_NAMES[k]}`).join(' · ');
 const change = (now, before, unit) => now == null || before == null ? '' : now === before ? 'بدون تغییر' : `${now > before ? '▲' : '▼'} ${unit(Math.abs(now - before))}`;
+const ratio = (x, y) => y ? Math.round(x * 100 / y) : null;
 
-function trend(to, d, filter) {
-  const monthly = ui.range === 'month' || ui.range === 'year';
-  const end = to < d ? to : d, bars = [];
-  if (monthly) {
-    let m = L.monthStart(end);
-    for (let k = 0; k < 6; k++) { bars.unshift({ from: m, to: L.add(L.nextMonth(m), -1), label: MONTHS[L.jal(m).m - 1] }); m = L.prevMonth(m); }
+/* تنها منبع شمارش گزارش: فعالیت‌ها از stats و وظایف با مهلت تا امروز */
+function count(from, to, d, filter) {
+  const s = L.stats(db, from, to, d, filter);
+  const tasks = filter.type ? [] : db.tasks.filter(t => t.date >= from && t.date <= to && (!filter.areaId || t.areaId === filter.areaId));
+  const due = tasks.filter(t => t.date <= d), tasksDone = due.filter(t => t.doneAt).length;
+  const done = s.done + tasksDone, total = s.due + due.length;
+  return { s, tasks, tasksDue: due.length, tasksDone, done, total, pct: ratio(done, total) };
+}
+
+/* ستون‌های نمودار: روز، هفته یا ماه بسته به طول بازه */
+function buckets(from, to) {
+  const span = L.diff(from, to) + 1, out = [];
+  if (ui.range === 'week' || (ui.range === 'custom' && span <= 14)) {
+    for (let x = from; x <= to; x = L.add(x, 1)) out.push({ kind: 'day', from: x, to: x, label: ui.range === 'week' ? 'شیدسچپج'[L.dow(x)] : fa(L.jal(x).d), name: DAYS[L.dow(x)] + ' ' + dLabel(x) });
+  } else if (ui.range === 'month' || (ui.range === 'custom' && span <= 78)) {
+    for (let x = from; x <= to;) {
+      let e = L.add(L.weekStart(x), 6); if (e > to) e = to;
+      out.push({ kind: 'week', from: x, to: e, label: fa(L.jal(x).d), name: `${dLabel(x)} تا ${dLabel(e)}` }); x = L.add(e, 1);
+    }
   } else {
-    for (let k = 7; k >= 0; k--) { const ws = L.add(L.weekStart(end), -7 * k); bars.push({ from: ws, to: L.add(ws, 6), label: fa(L.jal(ws).m) + '/' + fa(L.jal(ws).d) }); }
+    for (let m = L.monthStart(from); m <= to; m = L.nextMonth(m)) {
+      const e = L.add(L.nextMonth(m), -1), j = L.jal(m);
+      out.push({ kind: 'month', from: m < from ? from : m, to: e > to ? to : e, month: m, label: fa(j.m), name: MONTHS[j.m - 1] + ' ' + fa(j.y) });
+    }
   }
-  return `<div class="card"><h2>روند نرخ تکمیل، ${monthly ? '۶ ماه' : '۸ هفته'}</h2><div class="trend" style="grid-template-columns:repeat(${bars.length},minmax(0,1fr))">${bars.map(b => {
-    const v = L.stats(db, b.from, b.to, d, filter).completion;
-    return `<div aria-label="${b.label}: ${pctText(v)}"><small>${v == null ? '—' : fa(v)}</small><span><i style="height:${v || 0}%"></i></span><small>${b.label}</small></div>`;
-  }).join('')}</div></div>`;
+  return out.slice(-12);
 }
 
-/* کارهای انجام‌شده از کل، برای دوره و برای هر روز */
-function workCard(from, to, d, filter) {
-  const last = to < d ? to : d, days = [];
-  const sum = { actsDone: 0, acts: 0, tasksDone: 0, tasks: 0 };
-  for (let x = last; x >= from; x = L.add(x, -1)) {
-    const w = L.dayWork(db, x, d, filter);
-    sum.actsDone += w.actsDone; sum.acts += w.activities.length; sum.tasksDone += w.tasksDone; sum.tasks += w.tasks.length;
-    if (days.length < 31) days.push({ x, w });
+function chartCard(from, to, d, filter, s) {
+  const bars = buckets(from, to).map(b => Object.assign(b, count(b.from, b.to, d, filter)));
+  const sel = bars.find(b => b.from === ui.col);
+  let detail = '';
+  if (sel) {
+    let body = '';
+    if (sel.kind === 'day') body = `<button class="link" data-act="goDay" data-v="${sel.from}">باز کردن این روز در تقویم ‹</button>`;
+    else if (sel.kind === 'week') {
+      for (let x = sel.from; x <= sel.to && x <= d; x = L.add(x, 1)) {
+        const c = count(x, x, d, filter);
+        if (c.total) body += `<button class="plain block between" data-act="goDay" data-v="${x}"><span>${DAYS[L.dow(x)]} ${dLabel(x)}</span><span>${fa(c.done)} از ${fa(c.total)} ‹</span></button>`;
+      }
+    } else body = `<button class="link" data-act="monthReport" data-v="${sel.month}">گزارش کامل این ماه ‹</button>`;
+    detail = `<div class="detail"><div class="between"><b>${sel.name}</b><b>${fa(sel.done)} از ${fa(sel.total)}</b></div>${body}</div>`;
   }
-  const done = sum.actsDone + sum.tasksDone, total = sum.acts + sum.tasks;
-  const head = `<div class="card work"><h2>${from === to ? 'کارهای این روز' : 'کارهای انجام‌شده'}</h2><b class="huge">${total ? fa(done) + ' از ' + fa(total) : '—'}</b>${total ? bar(done * 100 / total) : ''}
-<div class="summary"><span>فعالیت: <b>${fa(sum.actsDone)} از ${fa(sum.acts)}</b></span><span>وظیفه: <b>${fa(sum.tasksDone)} از ${fa(sum.tasks)}</b></span></div>
-<small>${total ? fa(total - done) + ' مورد انجام‌نشده، نیمه‌کاره یا ثبت‌نشده' : 'کاری برای این دوره نبوده است.'}</small></div>`;
-  if (ui.range === 'year' || !days.length) return head;
-  if (from === to) {
-    const w = days[0].w;
-    return head + w.activities.map(a => actRow(a, from, false)).join('') + w.tasks.map(taskRow).join('');
+  /* ضعیف‌ترین روز هفته فقط در بازهٔ دست‌کم دو هفته‌ای معنا دارد */
+  let weak = '';
+  if (L.diff(from, to) >= 13) {
+    const w = DAYS.map((name, i) => { const it = s.items.filter(x => !x.weekly && L.dow(x.date) === i); return { name, n: it.length, v: ratio(it.filter(x => x.status === 'done').length, it.length) }; })
+      .filter(x => x.n >= 2).sort((a, b) => a.v - b.v);
+    if (w.length > 2 && w[0].v < w[w.length - 1].v) weak = `<small>ضعیف‌ترین روز هفته: <b>${w[0].name}</b> (${fa(w[0].v)}٪)</small>`;
   }
-  return head + `<div class="card"><h2>روز به روز</h2>${days.filter(r => r.w.total).map(r => `<button class="plain block perday" data-act="goDay" data-v="${r.x}"><span class="between"><span>${DAYS[L.dow(r.x)]} ${dLabel(r.x)}</span><b>${fa(r.w.done)} از ${fa(r.w.total)}</b></span>${bar(r.w.done * 100 / r.w.total)}</button>`).join('') || emptyMsg('کاری نبوده است.')}
-<small>روی هر روز بزن تا در تقویم ببینی.${days.length === 31 && L.diff(from, last) > 30 ? ' ۳۱ روز آخر نشان داده شده است.' : ''} فعالیت «چند بار در هفته» روزی شمرده می‌شود که ثبتش کرده‌ای (امروز تا وقتی هدف هفته کامل نشده).</small></div>`;
+  const title = { day: 'روزها', week: 'هفته‌ها', month: 'ماه‌ها' }[bars[0] ? bars[0].kind : 'day'];
+  return `<div class="card chart"><h2>نمودار ${title} <small class="inline">(درصد انجام)</small></h2><div class="trend" style="grid-template-columns:repeat(${bars.length},minmax(0,1fr))">${bars.map(b =>
+    `<button class="plain" data-act="col" data-v="${b.from}" aria-pressed="${b === sel}" aria-label="${b.name}: ${fa(b.done)} از ${fa(b.total)}"${b.total ? '' : ' disabled'}><small>${b.pct == null ? '—' : fa(b.pct)}</small><span><i style="height:${b.pct || 0}%"></i></span><small>${b.label}</small></button>`).join('')}</div>
+${detail || `<small>روی هر ستون بزن تا جزئیاتش را ببینی.${bars[0] && bars[0].kind === 'month' ? ' ماه‌ها با شماره آمده‌اند.' : ''}${bars[0] && bars[0].from > from ? ' فقط ۱۲ ماه آخر در نمودار است.' : ''}</small>`}${weak}</div>`;
 }
+
+function actsCard(from, to, d, filter, s) {
+  const span = L.diff(from, to) + 1, days = [];
+  if (span <= 31) for (let x = from; x <= to; x = L.add(x, 1)) days.push(x);
+  const rows = db.activities.map(a => {
+    const items = s.items.filter(x => x.id === a.id), done = items.filter(x => x.status === 'done').length;
+    const mins = (s.byActivity.find(x => x.id === a.id) || {}).minutes || 0;
+    return { a, items, done, v: ratio(done, items.length), mins };
+  }).filter(x => x.items.length || x.mins).sort((x, y) => (x.v == null ? 101 : x.v) - (y.v == null ? 101 : y.v));
+  if (!rows.length) return '';
+  return `<div class="card"><h2>فعالیت‌ها <small class="inline">(ضعیف‌ترین بالا)</small></h2>${rows.map(r => {
+    const st = ui.off === 0 || ui.range === 'custom' ? L.streak(db, r.a, d) : null;
+    const squares = days.length ? `<span class="squares" style="grid-template-columns:repeat(${days.length},minmax(0,1fr))" aria-hidden="true">${days.map(x => {
+      const it = r.items.find(i => i.date === x && !i.weekly) || r.items.find(i => i.date === x);
+      return `<i class="${it ? 's-' + it.status : 'off'}"></i>`;
+    }).join('')}</span>` : '';
+    return `<div class="perf"><div class="between"><span>${esc(r.a.name)}</span><b>${pctText(r.v)}</b></div>${squares || (r.items.length ? bar(r.v || 0) : '')}
+<small>${fa(r.done)} از ${fa(r.items.length)}${r.mins ? ' · ' + hm(r.mins) : ''}${st && st.n >= 2 ? ` · 🔥 ${fa(st.n)} ${st.unit === 'week' ? 'هفته' : 'روز'} پشت سر هم` : ''}</small></div>`;
+  }).join('')}${days.length ? '<small>هر مربع یک روز است (راست، اولین روز). رنگ‌ها مثل بالای صفحه؛ خانهٔ کم‌رنگ یعنی در برنامه نبوده.</small>' : ''}</div>`;
+}
+
 views.reports = () => {
   const d = today(), [from, to] = range(), filter = { areaId: ui.rArea, type: ui.rType };
-  const s = L.stats(db, from, to, d, filter);
+  const c = count(from, to, d, filter), s = c.s;
   /* مقایسه با همان تعداد روزِ دورهٔ قبل، تا دورهٔ نیمه‌تمام ناعادلانه مقایسه نشود */
   let prev = null;
   if (ui.range !== 'custom' && from <= d) {
     const [pf, pt] = range(ui.off - 1);
     const same = L.add(pf, L.diff(from, to < d ? to : d));
-    prev = L.stats(db, pf, to < d || same > pt ? pt : same, d, filter);
+    prev = count(pf, to < d || same > pt ? pt : same, d, filter);
   }
-  const acts = db.activities.map(a => {
-    const items = s.items.filter(x => x.id === a.id), c = { done: 0, partial: 0, missed: 0, unrecorded: 0 };
-    items.forEach(x => c[x.status]++);
-    const mins = (s.byActivity.find(x => x.name === a.name && x.areaId === a.areaId) || {}).minutes || 0;
-    return { a, c, r: rate(items), total: items.length, mins };
-  }).filter(x => x.total || x.mins).sort((x, y) => (x.r.v == null ? 101 : x.r.v) - (y.r.v == null ? 101 : y.r.v) || y.c.unrecorded - x.c.unrecorded);
-  const week = DAYS.map((name, i) => ({ name, ...rate(s.items.filter(x => !x.weekly && L.dow(x.date) === i)) }));
-  /* نتیجه‌ها فقط وقتی داده کافی است گفته می‌شوند */
-  const tips = [], ranked = acts.filter(x => x.r.n >= 3);
-  if (ranked.length > 1 && ranked[0].r.v < ranked[ranked.length - 1].r.v) {
-    const best = ranked[ranked.length - 1], worst = ranked[0];
-    tips.push(`قوی‌ترین: <b>${esc(best.a.name)}</b> (${fa(best.r.v)}٪)`, `نیازمند توجه: <b>${esc(worst.a.name)}</b> (${fa(worst.r.v)}٪)`);
+  const delta = prev ? change(c.pct, prev.pct, n => fa(n) + ' واحد') : '';
+  const timeDelta = prev && (prev.s.due || prev.s.minutes) ? change(s.minutes, prev.s.minutes, hm) : '';
+  /* وظیفه‌ها هم در نوار و فهرست‌ها هستند تا جمعشان با «X از Y» یکی باشد */
+  const counts = { done: c.done, partial: s.partial, missed: s.missed, unrecorded: s.unrecorded + c.tasksDue - c.tasksDone };
+  const keys = Object.keys(STAT_NAMES).filter(k => counts[k]);
+  const found = ui.rStatus ? s.items.filter(x => x.status === ui.rStatus)
+    .concat(c.tasks.filter(t => t.date <= d && ui.rStatus === (t.doneAt ? 'done' : 'unrecorded')).map(t => ({ task: t, date: t.date })))
+    .sort((a, b) => b.date.localeCompare(a.date)) : [];
+  const summary = `<div class="card work"><div class="between"><div><h2>انجام‌شده</h2><b class="huge">${c.total ? fa(c.done) + ' از ' + fa(c.total) : '—'}</b></div><div class="delta"><b class="huge">${pctText(c.pct)}</b>${delta ? `<small>${delta} از دورهٔ قبل</small>` : ''}</div></div>
+${c.total ? `${bar(c.done * 100 / c.total)}<small>فعالیت ${fa(s.done)} از ${fa(s.due)} · وظیفه ${fa(c.tasksDone)} از ${fa(c.tasksDue)}</small>` : '<small>کاری برای این دوره نبوده است.</small>'}
+${s.minutes || timeDelta ? `<small>زمان: <b>${hm(s.minutes)}</b>${timeDelta ? ` (${timeDelta})` : ''}</small>` : ''}
+${c.total ? `<div class="stack" aria-hidden="true">${keys.map(k => `<i class="s-${k}" style="width:${counts[k] * 100 / c.total}%"></i>`).join('')}</div>
+<div class="legend">${keys.map(k => `<button data-act="showStatus" data-v="${ui.rStatus === k ? '' : k}" aria-pressed="${ui.rStatus === k}"><i class="s-${k}"></i>${fa(counts[k])} ${STAT_NAMES[k]}</button>`).join('')}</div>` : ''}</div>`;
+  const foundCard = ui.rStatus ? `<div class="card" id="found"><div class="between"><h2>${STAT_NAMES[ui.rStatus]}: ${fa(found.length)} مورد</h2><button class="link" data-act="showStatus" data-v="">بستن</button></div>${found.slice(0, 30).map(x => {
+    if (x.task) return taskRow(x.task);
+    const name = esc(by(db.activities, x.id).name);
+    return x.weekly ? `<div class="between"><span>${name}</span><small>کمبود هفتهٔ منتهی به ${dLabel(x.date)}</small></div>` : `<button class="plain block between" data-act="log" data-id="${x.id}" data-date="${x.date}"><span>${name}</span><small>${dFull(x.date)} ‹</small></button>`;
+  }).join('') || emptyMsg('موردی نیست.')}${found.length > 30 ? '<small>۳۰ مورد آخر نشان داده شده است.</small>' : ''}</div>` : '';
+
+  let rest;
+  if (from === to) {
+    const ids = [...new Set(s.items.map(x => x.id))];
+    rest = ids.map(id => actRow(by(db.activities, id), from, false)).join('') + sortTasks(c.tasks.slice()).map(taskRow).join('');
+  } else {
+    const perArea = {};
+    s.byActivity.forEach(x => { const k = areaName(x.areaId); perArea[k] = (perArea[k] || 0) + x.minutes; });
+    const now = clock(), late = c.tasks.filter(t => t.doneAt && t.doneAt > t.date).length, onTime = c.tasks.filter(t => t.doneAt && t.doneAt <= t.date).length;
+    const over = c.tasks.filter(t => L.isOverdue(t, d, now));
+    rest = (from <= d ? chartCard(from, to, d, filter, s) + actsCard(from, to, d, filter, s) : '')
+      + (c.tasks.length ? `<div class="card"><h2>وظایف</h2><div class="summary"><span><b>${fa(onTime)}</b> به‌موقع</span><span><b>${fa(late)}</b> با تأخیر</span><span><b>${fa(over.length)}</b> عقب‌افتاده</span><span><b>${fa(c.tasks.length - onTime - late - over.length)}</b> در پیش</span></div></div>${sortTasks(over).slice(0, 10).map(taskRow).join('')}` : '')
+      + (s.minutes ? `<div class="card"><h2>زمان به تفکیک حوزه</h2>${Object.entries(perArea).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<div class="between"><span>${esc(k)}</span><span>${hm(v)}</span></div>${bar(v * 100 / s.minutes)}`).join('')}</div>` : '');
   }
-  const days = week.filter(x => x.n >= 2).sort((a, b) => a.v - b.v);
-  if (L.diff(from, to) >= 13 && days.length > 2 && days[0].v < days[days.length - 1].v) tips.push(`ضعیف‌ترین روز هفته: <b>${days[0].name}</b> (${fa(days[0].v)}٪)`);
-  if (s.unrecorded) tips.push(`<button class="link" data-act="showStatus" data-v="unrecorded">${fa(s.unrecorded)} مورد ثبت‌نشده را ببین ‹</button>`);
-  const active = [ui.rArea, ui.rType, ui.rStatus].filter(Boolean).length;
-  const delta = prev ? change(s.completion, prev.completion, n => fa(n) + ' واحد') : '';
-  const timeDelta = prev && (prev.due || prev.minutes) ? change(s.minutes, prev.minutes, hm) : '';
-  const perArea = {};
-  s.byActivity.forEach(x => { const k = areaName(x.areaId); perArea[k] = (perArea[k] || 0) + x.minutes; });
-  const tasks = db.tasks.filter(t => t.date >= from && t.date <= to && (!ui.rArea || t.areaId === ui.rArea));
-  const onTime = tasks.filter(t => t.doneAt && t.doneAt <= t.date).length, late = tasks.filter(t => t.doneAt && t.doneAt > t.date).length;
-  const overdue = tasks.filter(t => L.isOverdue(t, d, clock())).length;
-  const found = ui.rStatus ? s.items.filter(x => x.status === ui.rStatus).sort((a, b) => b.date.localeCompare(a.date)) : [];
+
+  const active = [ui.rArea, ui.rType].filter(Boolean).length;
   const period = ui.range === 'day' ? dFull(from) : ui.range === 'month' ? MONTHS[L.jal(from).m - 1] + ' ' + fa(L.jal(from).y) : ui.range === 'year' ? 'سال ' + fa(L.jal(from).y) : `${dLabel(from)} تا ${dLabel(to)} ${fa(L.jal(to).y)}`;
   return `<h1>گزارش‌ها</h1>${chips('range', [['day', 'روز'], ['week', 'هفته'], ['month', 'ماه'], ['year', 'سال'], ['custom', 'دلخواه']], ui.range)}
 <div class="between">${ui.range === 'custom' ? '' : '<button class="icon" data-act="shift" data-v="-1" aria-label="دورهٔ قبل">›</button>'}<b class="grow center">${period}</b>${ui.range === 'custom' ? '' : `<button class="icon" data-act="shift" data-v="1" aria-label="دورهٔ بعد"${ui.off >= 0 ? ' disabled' : ''}>‹</button>`}</div>
 ${ui.range === 'custom' ? `<form data-form="repRange" class="card">${field('از', jdate('from', from))}${field('تا', jdate('to', to))}<button class="btn">نمایش</button></form>` : ''}
 <button class="btn wide" data-act="filters" aria-expanded="${ui.showFilters}">فیلتر${active ? ` (${fa(active)} فعال)` : ''} ${ui.showFilters ? '▴' : '▾'}</button>
 <div class="grid3"${ui.showFilters ? '' : ' hidden'}>${field('حوزه', `<select data-change="rArea">${areaOpts(ui.rArea, 'همه')}</select>`)}
-${field('نوع برنامه', `<select data-change="rType">${opts([['', 'همه'], ['daily', 'هر روز'], ['days', 'روزهای مشخص'], ['weekly', 'چندبار در هفته']], ui.rType)}</select>`)}
-${field('وضعیت', `<select data-change="rStatus">${opts([['', 'همه'], ...Object.entries(STAT_NAMES)], ui.rStatus)}</select>`)}</div>
-${ui.rStatus ? `<div class="card" id="found"><div class="between"><h2>${STAT_NAMES[ui.rStatus]}: ${fa(found.length)} مورد</h2><button class="link" data-act="showStatus" data-v="">بستن</button></div>${found.slice(0, 30).map(x => {
-    const name = esc(by(db.activities, x.id).name);
-    return x.weekly ? `<div class="between"><span>${name}</span><small>کمبود هفتهٔ منتهی به ${dLabel(x.date)}</small></div>` : `<button class="plain block between" data-act="log" data-id="${x.id}" data-date="${x.date}"><span>${name}</span><small>${dFull(x.date)} ‹</small></button>`;
-  }).join('') || emptyMsg('موردی نیست.')}${found.length > 30 ? '<small>۳۰ مورد آخر نشان داده شده است.</small>' : ''}</div>` : ''}
-${workCard(from, to, d, filter)}
-<div class="card"><div class="between"><div><b class="huge">${pctText(s.completion)}</b><small>نرخ تکمیل فعالیت‌ها، فقط از ثبت‌شده‌ها · ${fa(s.done)} از ${fa(s.recorded)}</small></div>${delta ? `<small class="delta">${delta}<br>از دورهٔ قبل</small>` : ''}</div>
-${s.due ? stack(s) + `<small>${countText(s)}</small>` : ''}
-<div class="summary"><span><b>${pctText(s.partialRate)}</b> نیمه‌کاره</span><span><b>${pctText(s.coverage)}</b> پوشش ثبت</span><span><b>${hm(s.minutes)}</b> زمان</span></div>
-${timeDelta ? `<small>زمان نسبت به دورهٔ قبل: ${timeDelta}</small>` : ''}</div>
-${tips.length ? `<div class="card tips"><h2>نتیجه‌گیری</h2>${tips.map(t => `<div>${t}</div>`).join('')}</div>` : ''}
-<div class="card"><h2>عملکرد هر فعالیت <small class="inline">(ضعیف‌ترین بالا)</small></h2>${acts.map(x => `<div class="perf"><div class="between"><span>${esc(x.a.name)}</span><b>${pctText(x.r.v)}</b></div>${x.total ? stack(x.c) : ''}<small>${countText(x.c)}${x.mins ? ' · زمان ' + hm(x.mins) : ''}</small></div>`).join('') || emptyMsg('در این دوره چیزی ثبت نشده است.')}</div>
-${trend(to, d, filter)}
-${L.diff(from, to) >= 13 && week.some(x => x.n) ? `<div class="card"><h2>تکمیل به تفکیک روز هفته</h2>${week.map(x => `<div class="between"><span>${x.name}</span><span>${pctText(x.v)}</span></div>${bar(x.v || 0)}`).join('')}</div>` : ''}
-${s.minutes ? `<div class="card"><h2>زمان به تفکیک حوزه</h2>${Object.entries(perArea).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<div class="between"><span>${esc(k)}</span><span>${hm(v)}</span></div>${bar(v * 100 / s.minutes)}`).join('')}</div>` : ''}
-<div class="card"><h2>وظایف با مهلت در این دوره</h2>${tasks.length ? `<div class="summary"><span><b>${fa(onTime)}</b> به‌موقع</span><span><b>${fa(late)}</b> با تأخیر</span><span><b>${fa(overdue)}</b> عقب‌افتاده</span><span><b>${fa(tasks.length)}</b> کل</span></div>` : emptyMsg('وظیفه‌ای نیست.')}</div>`;
+${field('نوع برنامه', `<select data-change="rType">${opts([['', 'همه'], ['daily', 'هر روز'], ['days', 'روزهای مشخص'], ['weekly', 'چندبار در هفته']], ui.rType)}</select>`)}</div>
+${summary}${foundCard}${rest}`;
 };
 
 views.calendar = () => {
@@ -349,7 +384,7 @@ views.calendar = () => {
   return `<header><h1 class="grow">${MONTHS[j.m - 1]} ${fa(j.y)}</h1><button class="icon" data-act="month" data-v="-1" aria-label="ماه قبل">›</button><button class="btn" data-act="today">امروز</button><button class="icon" data-act="month" data-v="1" aria-label="ماه بعد">‹</button></header>
 <div class="card cal">${SHORT.map(s => `<small>${s}</small>`).join('')}${'<span></span>'.repeat(L.dow(month))}${days.map(x => `<button class="day${x === sel ? ' on' : ''}${x === d ? ' today' : ''}${x > d ? ' future' : ''}${mark(x)[1] ? ' t-' + mark(x)[1] : ''}" data-act="day" data-v="${x}" aria-label="${dFull(x)}">${fa(L.jal(x).d)}<small>${mark(x)[0]}</small></button>`).join('')}</div>
 <p class="muted">✓ همه انجام‌شده · ✕ همه انجام‌نشده · ◐ ترکیبی · – ثبت‌نشده دارد · • مهلت وظیفه</p>
-<div class="between"><h2>${dFull(sel)}</h2><button class="link" data-act="addTask" data-date="${sel}">+ وظیفه برای این روز</button></div>
+<div class="between"><h2>${dFull(sel)}</h2><button class="link" data-act="addOnce">+ کار یک‌باره</button><button class="link" data-act="addTask" data-date="${sel}">+ وظیفه</button></div>
 ${sel > d ? '<p class="muted">این روز هنوز نرسیده است؛ فقط برنامه و مهلت‌ها نمایش داده می‌شود.</p>' + (acts.map(a => `<div class="card">${esc(a.name)}<small>${esc(planText(a))}</small></div>`).join('')) : acts.map(a => actRow(a, sel, false)).join('')}
 ${tasks.map(taskRow).join('')}${!acts.length && !tasks.length ? emptyMsg('موردی برای این روز نیست.') : ''}`;
 };
@@ -374,11 +409,18 @@ sheets.log = ({ id, date }) => {
 <div class="grid3 status">${['done', 'partial', 'missed', 'none'].map(k => `<button type="button" class="btn st-${k}${k === 'done' ? ' main' : ''}${(log.status || 'none') === k ? ' picked' : ''}" data-act="setStatus" data-v="${k}">${ST[k][1]} ${ST[k][0]}</button>`).join('')}</div>
 <button class="link">فقط ذخیرهٔ زمان</button></form>`;
 };
-sheets.add = () => `<h2>مورد جدید</h2><button class="btn wide" data-act="addAct">فعالیت تکراری</button><button class="btn wide" data-act="addTask">وظیفه</button><button class="btn wide" data-act="addGoal">هدف</button>`;
+sheets.add = () => `<h2>مورد جدید</h2><button class="btn wide" data-act="addOnce">کار یک‌باره (بدون تکرار)</button><button class="btn wide" data-act="addAct">فعالیت تکراری</button><button class="btn wide" data-act="addTask">وظیفه</button><button class="btn wide" data-act="addGoal">هدف</button>`;
+sheets.once = ({ date }) => `<h2>کار یک‌باره</h2><form data-form="once">
+${field('عنوان', '<input name="title" required maxlength="200">')}
+${field('روز انجام', jdate('date', date || today()))}
+<div class="chips">${[['دیروز', -1], ['امروز', 0], ['فردا', 1]].map(([n, k]) => `<button type="button" class="chip" data-act="due" data-v="${L.add(today(), k)}">${n}</button>`).join('')}</div>
+<label class="check"><input type="checkbox" name="done" checked> انجامش داده‌ام</label>
+<details><summary>بیشتر: حوزه</summary>${field('حوزه', `<select name="areaId">${areaOpts('')}</select>`)}</details>
+<button class="btn primary wide">ذخیره</button></form>`;
 sheets.act = ({ id }) => {
   const a = id && by(db.activities, id), d = today();
   const s = a ? a.schedules[a.schedules.length - 1] : { type: 'daily', days: [], n: 3 };
-  return `<h2>${a ? 'ویرایش فعالیت' : 'فعالیت جدید'}</h2><form data-form="act">
+  return `<h2>${a ? 'ویرایش فعالیت' : 'فعالیت جدید'}</h2>${a ? '' : '<button class="link" data-act="addOnce">فقط یک بار است؟ «کار یک‌باره» ‹</button>'}<form data-form="act">
 ${field('عنوان', `<input name="name" required maxlength="100" value="${esc(a && a.name)}">`)}
 ${field('حوزه', `<select name="areaId">${areaOpts(a ? a.areaId : ui.area)}</select>`)}
 <div class="field"><span>برنامه</span><div class="week seg">${[['daily', 'هر روز'], ['days', 'روزهای مشخص'], ['weekly', 'چند بار در هفته']].map(([v, n]) => `<label><input type="radio" name="type" value="${v}" data-change="actType"${s.type === v ? ' checked' : ''}><span>${n}</span></label>`).join('')}</div></div>
@@ -514,7 +556,7 @@ const acts = {
     if (view === 'calendar') return open('task', { date: ui.day || today() });
     open('add');
   },
-  addAct: () => open('act'), addTask: b => open('task', { date: b.dataset.date, goalId: b.dataset.goal }), addGoal: () => open('goal'),
+  addAct: () => open('act'), addOnce: () => open('once', { date: view === 'calendar' ? ui.day || today() : today() }), addTask: b => open('task', { date: b.dataset.date, goalId: b.dataset.goal }), addGoal: () => open('goal'),
   editAct: b => open('act', { id: b.dataset.id }),
   editTask: b => open('task', { id: b.dataset.id }),
   editGoal: b => open('goal', { id: b.dataset.id }),
@@ -562,10 +604,15 @@ const acts = {
   area: b => { ui.area = b.dataset.v; render(); },
   areaReport: () => { ui.rArea = ui.area; view = 'reports'; render(); },
   toggleGoal: b => { const id = b.dataset.id; if (!ui.closed.delete(id)) ui.closed.add(id); render(); },
-  range: b => { ui.range = b.dataset.v; ui.off = 0; render(); },
-  shift: b => { ui.off = Math.min(0, ui.off + +b.dataset.v); render(); },
+  range: b => { ui.range = b.dataset.v; ui.off = 0; ui.col = null; ui.rStatus = ''; render(); },
+  shift: b => { ui.off = Math.min(0, ui.off + +b.dataset.v); ui.col = null; render(); },
+  col: b => { ui.col = ui.col === b.dataset.v ? null : b.dataset.v; render(); },
+  monthReport: b => {
+    const a = L.jal(b.dataset.v), n = L.jal(today());
+    ui.range = 'month'; ui.off = Math.min(0, (a.y - n.y) * 12 + a.m - n.m); ui.col = null; render();
+  },
   goDay: b => { ui.day = b.dataset.v; ui.month = L.monthStart(b.dataset.v); view = 'calendar'; render(); },
-  showStatus: b => { ui.rStatus = b.dataset.v; render(); if (ui.rStatus) $('#found').scrollIntoView({ block: 'start' }); },
+  showStatus: b => { ui.rStatus = b.dataset.v; render(); if (ui.rStatus) $('#found').scrollIntoView({ block: 'nearest' }); },
   month: b => { const m = ui.month || L.monthStart(today()); ui.month = b.dataset.v === '1' ? L.nextMonth(m) : L.prevMonth(m); ui.day = ui.month; render(); },
   today: () => { ui.month = null; ui.day = null; render(); },
   day: b => { ui.day = b.dataset.v; render(); },
@@ -608,7 +655,6 @@ const changes = {
   theme: el => { db.settings.theme = el.value; applyTheme(); commit(); },
   rArea: el => { ui.rArea = el.value; render(); },
   rType: el => { ui.rType = el.value; render(); },
-  rStatus: el => { ui.rStatus = el.value; render(); },
   actType: el => el.form.querySelectorAll('[data-show]').forEach(x => { x.hidden = x.dataset.show !== el.value; }),
   restore
 };
@@ -631,6 +677,14 @@ const forms = {
     const next = { type, days, n };
     if (old) { if (start !== old.start) L.setStart(old, start); L.changeSchedule(old, next, today());Object.assign(old, { name, areaId: f.areaId.value || null, end }); }
     else db.activities.push({ id: uid(), name, areaId: f.areaId.value || null, start, end, archivedOn: null, pauses: [], schedules: [Object.assign({ from: start }, next)] });
+    done();
+  },
+  once: f => {
+    const title = f.elements.title.value.trim(), date = readDate(f, 'date');
+    if (!title || !date) return toast('عنوان و روز لازم است.');
+    /* همان «وظیفه» است تا فقط یک منبع داده داشته باشیم؛ ساعت ۲۳:۵۹ یعنی تا پایان روز */
+    db.tasks.push({ id: uid(), title, priority: 'medium', date, time: '23:59', areaId: f.areaId.value || null, goalId: null,
+      doneAt: f.done.checked && date <= today() ? date : null });
     done();
   },
   task: f => {

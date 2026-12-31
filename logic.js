@@ -96,7 +96,7 @@ function weekProgress(db, a, date) {
     .filter(x => x.status).sort((x, y) => rank[x.status] - rank[y.status]).slice(0, quota);
   return { quota, items, end: add(ws, 6) };
 }
-/* شاخص‌ها در بازهٔ [from,to]. ثبت‌نشده هرگز «انجام نشد» حساب نمی‌شود. */
+/* شاخص‌ها در بازهٔ [from,to]. نرخ تکمیل = انجام‌شده از کل موارد. ثبت‌نشده جدا می‌ماند و «انجام نشد» ثبت نمی‌شود. */
 function stats(db, from, to, today, filter = {}) {
   const r = { done: 0, partial: 0, missed: 0, due: 0, unrecorded: 0, minutes: 0, byActivity: [], items: [] };
   const acts = db.activities.filter(a => (!filter.areaId || a.areaId === filter.areaId) &&
@@ -109,15 +109,22 @@ function stats(db, from, to, today, filter = {}) {
     for (let d = first; d <= last; d = add(d, 1)) {
       if (!isLive(a, d)) continue;
       const s = sched(a, d);
-      if (s.type === 'weekly') { weeks.add(weekStart(d)); continue; }
+      if (s.type === 'weekly') continue;
       if (!isScheduled(a, d)) continue;
       const st = getLog(db, a.id, d).status;
-      if (st) { r[st]++; r.due++; } else if (d < today) { r.due++; r.unrecorded++; } else continue;
+      if (st) { r[st]++; r.due++; } else { r.due++; r.unrecorded++; }
       r.items.push({ id: a.id, date: d, status: st || 'unrecorded' });
     }
+    /* همهٔ هفته‌های بازه، حتی اگر روز فعالی از آن‌ها داخل بازه نباشد (توقف یا پایان وسط هفته) تا جمع بخش‌ها با کل یکی بماند */
+    for (let ws = weekStart(first); ws <= last; ws = add(ws, 7)) weeks.add(ws);
     for (const ws of weeks) {
       const w = weekProgress(db, a, ws);
       for (const it of w.items) if (it.date >= from && it.date <= to) { r[it.status]++; r.due++; r.items.push({ id: a.id, date: it.date, status: it.status }); }
+      /* امروز: اگر هدف این هفته هنوز کامل نشده و امروز ثبتی ندارد، امروز هم یک مورد باز حساب می‌شود */
+      if (ws === weekStart(today) && today >= from && today <= to && isScheduled(a, today) && !getLog(db, a.id, today).status &&
+          w.items.filter(x => x.status === 'done').length < w.quota) {
+        r.due++; r.unrecorded++; r.items.push({ id: a.id, date: today, status: 'unrecorded' });
+      }
       if (w.end < today && w.end >= from && w.end <= to) {
         const miss = w.quota - w.items.length;
         r.due += miss; r.unrecorded += miss;
@@ -129,15 +136,39 @@ function stats(db, from, to, today, filter = {}) {
       if (id === a.id && d >= from && d <= to) minutes += db.logs[k].minutes || 0;
     }
     r.minutes += minutes;
-    if (minutes) r.byActivity.push({ name: a.name, areaId: a.areaId, minutes });
+    if (minutes) r.byActivity.push({ id: a.id, name: a.name, areaId: a.areaId, minutes });
   }
   r.recorded = r.done + r.partial + r.missed;
   const pct = (x, y) => y ? Math.round(x * 100 / y) : null;
-  r.completion = pct(r.done, r.recorded);
+  r.completion = pct(r.done, r.due);
   r.partialRate = pct(r.partial, r.recorded);
   r.coverage = pct(r.recorded, r.due);
   r.byActivity.sort((a, b) => b.minutes - a.minutes);
   return r;
+}
+
+/* زنجیرهٔ تداوم فعلی: روزهای برنامه‌ریزی‌شدهٔ پشت سر هم با «انجام شد»؛ برای فعالیت هفتگی، هفته‌هایی که هدفشان کامل شده.
+   امروز (یا هفتهٔ جاری) تا وقتی تمام نشده زنجیره را قطع نمی‌کند */
+function streak(db, a, today) {
+  let n = 0;
+  if (a.archivedOn || (a.end && a.end < today) || isPaused(a, today)) return { n, unit: 'day' };
+  if (sched(a, today).type === 'weekly') {
+    for (let ws = weekStart(today); add(ws, 6) >= a.start; ws = add(ws, -7)) {
+      let live = false;
+      for (let i = 0; i < 7; i++) if (isLive(a, add(ws, i))) live = true;
+      if (!live) continue;
+      if (sched(a, ws < a.start ? a.start : ws).type !== 'weekly') break;
+      const w = weekProgress(db, a, ws);
+      if (w.items.filter(x => x.status === 'done').length >= w.quota) n++; else if (ws !== weekStart(today)) break;
+    }
+    return { n, unit: 'week' };
+  }
+  for (let d = today; d >= a.start; d = add(d, -1)) {
+    if (!isScheduled(a, d)) continue;
+    if (sched(a, d).type === 'weekly') break;
+    if (getLog(db, a.id, d).status === 'done') n++; else if (d !== today) break;
+  }
+  return { n, unit: 'day' };
 }
 
 /* «کل کارهای یک روز»: فعالیت‌های برنامه‌ریزی‌شده و وظایف با مهلت همان روز.
@@ -246,6 +277,6 @@ function readBackup(text) {
 }
 
 const L = { SCHEMA, add, diff, localISO, dow, weekStart, jal, fromJal, monthStart, nextMonth, prevMonth, sched, isLive, isPaused, isScheduled,
-  changeSchedule, dayWork, setStart, toNumber, getLog, setLog, weekProgress, stats, children, progress, percent, subtree, isOverdue, empty, clean, makeBackup, readBackup };
+  changeSchedule, dayWork, streak, setStart, toNumber, getLog, setLog, weekProgress, stats, children, progress, percent, subtree, isOverdue, empty, clean, makeBackup, readBackup };
 if (typeof module !== 'undefined') module.exports = L; else root.L = L;
 })(this);
