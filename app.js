@@ -1,6 +1,6 @@
 /* MY LIFE: رابط کاربری */
 'use strict';
-const APP_VERSION = 13; // همراه VERSION در sw.js بالا برود
+const APP_VERSION = 15; // همراه VERSION در sw.js بالا برود
 const $ = s => document.querySelector(s);
 const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fa = v => String(v).replace(/\d/g, d => '۰۱۲۳۴۵۶۷۸۹'[d]);
@@ -20,7 +20,7 @@ const by = (list, id) => list.find(x => x.id === id);
 const areaName = id => (by(db.areas, id) || {}).name || 'بدون حوزه';
 
 let db, view = 'home', sheet = null, restored = false;
-const ui = { hist: 7, histFrom: null, histTo: null, showArchived: false, taskFilter: 'today', area: '', range: 'week', off: 0, rFrom: null, rTo: null, rArea: '', rType: '', rStatus: '', col: null, month: null, day: null, closed: new Set(), showFilters: false };
+const ui = { hist: 7, histFrom: null, histTo: null, showArchived: false, taskFilter: 'today', area: '', range: 'week', off: 0, rFrom: null, rTo: null, rArea: '', rType: '', rStatus: '', col: null, allTasks: false, month: null, day: null, closed: new Set(), showFilters: false };
 
 /* ---------- ذخیره‌سازی (IndexedDB) ---------- */
 let idb;
@@ -109,7 +109,7 @@ function taskRow(t) {
   const g = by(db.goals, t.goalId);
   return `<div class="card row"><input type="checkbox" data-change="task" data-id="${t.id}"${t.doneAt ? ' checked' : ''} aria-label="انجام شد: ${esc(t.title)}">
 <button class="grow plain" data-act="editTask" data-id="${t.id}"><b${t.doneAt ? ' class="struck"' : ''}>${esc(t.title)}</b><small${over ? ' class="red"' : ''}>${over ? 'عقب‌افتاده · ' : ''}${rel}${t.time === '23:59' ? '' : ' ' + fa(t.time)} · ${esc(g ? 'هدف: ' + g.name : areaName(t.areaId))}</small></button>
-<span class="pri p-${t.priority}">${PR[t.priority]}</span></div>`;
+${t.priority === 'urgent' || t.priority === 'high' ? `<span class="pri p-${t.priority}">${PR[t.priority]}</span>` : ''}</div>`;
 }
 /* کار یک‌باره: بدون اولویت و ساعت؛ اگر از روزهای قبل مانده باشد با یک لمس به امروز می‌آید */
 function onceRow(t) {
@@ -168,14 +168,14 @@ views.home = () => {
   const rest = tasks.filter(t => !hot.includes(t));
   return `<header><div class="grow"><small>${dFull(d)}</small><h1>امروز</h1></div>
 ${gear()}</header>
+<div class="between"><h2>وظایف امروز</h2><button class="link" data-act="go" data-v="tasks">همهٔ وظایف ‹</button></div>
+${(ui.allTasks ? hot.concat(rest) : hot.concat(rest).slice(0, 4)).map(anyRow).join('') || emptyMsg('وظیفهٔ بازی برای امروز نداری.')}
+${tasks.length > 4 ? `<button class="btn wide" data-act="allTasks" aria-expanded="${ui.allTasks}">${ui.allTasks ? 'نمایش کمتر ▴' : `${fa(tasks.length - 4)} مورد دیگر ▾`}</button>` : ''}
 <div class="card"><div class="summary"><span><b>${fa(logged)} از ${fa(total)}</b> ثبت‌شده</span><span><b>${hm(mins)}</b> زمان</span><span><b>${pctText(week.pct)}</b> تکمیل ۷ روز</span></div>${total ? bar(logged * 100 / total) : ''}</div>
 ${sleepCard(d)}
-${hot.length ? '<h2>فوری و عقب‌افتاده</h2>' + hot.map(anyRow).join('') : ''}
 <h2>فعالیت‌های امروز</h2>${open_.map(a => actRow(a, d, true)).join('') || emptyMsg(acts.length ? 'همهٔ فعالیت‌های امروز ثبت شدند.' : 'برای امروز فعالیتی در برنامه نیست.')}
 ${met.length ? '<h2 class="muted">هدف این هفته کامل شد</h2>' + met.map(a => actRow(a, d, true)).join('') : ''}
 ${closed_.length ? '<h2 class="muted">ثبت‌شده‌ها</h2>' + closed_.map(a => actRow(a, d, true)).join('') : ''}
-<div class="between"><h2>وظایف امروز</h2><button class="link" data-act="go" data-v="tasks">همهٔ وظایف ‹</button></div>
-${rest.map(anyRow).join('') || emptyMsg(hot.length ? 'وظیفهٔ دیگری برای امروز نداری.' : 'وظیفهٔ بازی برای امروز نداری.')}
 ${goals.length ? '<h2>اهداف در حال پیشرفت</h2>' + goals.map(g => `<button class="card plain block" data-act="go" data-v="goals"><span class="between"><span>${esc(g.name)}</span><b>${fa(L.percent(db, g))}٪</b></span>${bar(L.percent(db, g))}</button>`).join('') : ''}`;
 };
 
@@ -199,7 +199,7 @@ views.acts = () => {
     .sort((a, b) => !!a.doneAt - !!b.doneAt || a.date.localeCompare(b.date));
   return `<header><h1 class="grow">فعالیت‌ها</h1></header>
 <div class="between"><h2>کارهای یک‌باره</h2>${once.length ? `<small class="inline">${fa(once.filter(t => t.doneAt).length)} از ${fa(once.length)} انجام شد</small>` : ''}</div>
-<form data-form="quickOnce" class="card"><input name="quick" maxlength="200" placeholder="مثلاً: پرداخت قبض" aria-label="کار یک‌بارهٔ جدید" enterkeyhint="done">
+<form data-form="quickOnce" class="card quick"><input name="quick" maxlength="200" placeholder="مثلاً: پرداخت قبض" aria-label="کار یک‌بارهٔ جدید" enterkeyhint="done">
 <div class="grid2"><button class="btn primary" value="done">✓ انجام دادم</button><button class="btn" value="todo">باید انجام بدهم</button></div></form>
 ${once.map(onceRow).join('')}
 <h2>فعالیت‌های تکراری</h2>
@@ -229,7 +229,7 @@ views.goals = () => {
   });
   const node = (g, level) => {
     const kids = L.children(db, g.id), closed = ui.closed.has(g.id), p = L.percent(db, g);
-    return `<div class="goal" style="padding-inline-start:${Math.min(level, 5) * 16}px">
+    return `<div class="goal${level ? ' sub' : ''}" style="margin-inline-start:${Math.min(level, 5) * 14}px">
 <button class="icon bare" data-act="toggleGoal" data-id="${g.id}" aria-label="${closed ? 'باز کردن' : 'بستن'}"${kids.length ? '' : ' disabled'}>${kids.length ? (closed ? '◂' : '▾') : '•'}</button>
 <button class="grow plain" data-act="editGoal" data-id="${g.id}"><span class="between"><span>${esc(g.name)}${g.weight && g.weight !== 1 ? ` <small class="inline">(وزن ${fa(g.weight)})</small>` : ''}</span><b>${fa(p)}٪</b></span>${bar(p)}${due(g, p)}</button></div>`
       + (closed ? '' : kids.map(k => node(k, level + 1)).join(''));
@@ -244,7 +244,7 @@ views.goals = () => {
 <h2>وظایف باز این حوزه</h2>${open.map(anyRow).join('') || emptyMsg('وظیفهٔ بازی ندارد.')}`;
   }
   return `<header><h1 class="grow">اهداف و حوزه‌ها</h1></header>
-${chips('area', [['', 'همه'], ...db.areas.filter(a => !a.archived).map(a => [a.id, a.name])], ui.area)}
+<div class="scroll">${chips('area', [['', 'همه'], ...db.areas.filter(a => !a.archived).map(a => [a.id, a.name])], ui.area)}</div>
 <div class="between"><button class="link" data-act="areas">مدیریت حوزه‌ها</button>${area ? `<button class="link" data-act="areaReport">عملکرد این حوزه ‹</button>` : ''}</div>
 ${area && area.notes ? `<div class="card pre">${esc(area.notes)}</div>` : ''}
 <div class="card">${roots.map(g => node(g, 0)).join('') || emptyMsg('هنوز هدفی ثبت نشده است.')}</div>
@@ -401,9 +401,9 @@ ${c.total ? `<div class="stack" aria-hidden="true">${keys.map(k => `<i class="s-
   const active = [ui.rArea, ui.rType].filter(Boolean).length;
   const period = ui.range === 'day' ? dFull(from) : ui.range === 'month' ? MONTHS[L.jal(from).m - 1] + ' ' + fa(L.jal(from).y) : ui.range === 'year' ? 'سال ' + fa(L.jal(from).y) : `${dLabel(from)} تا ${dLabel(to)} ${fa(L.jal(to).y)}`;
   return `<h1>گزارش‌ها</h1>${chips('range', [['day', 'روز'], ['week', 'هفته'], ['month', 'ماه'], ['year', 'سال'], ['custom', 'دلخواه']], ui.range)}
-<div class="between">${ui.range === 'custom' ? '' : '<button class="icon" data-act="shift" data-v="-1" aria-label="دورهٔ قبل">›</button>'}<b class="grow center">${period}</b>${ui.range === 'custom' ? '' : `<button class="icon" data-act="shift" data-v="1" aria-label="دورهٔ بعد"${ui.off >= 0 ? ' disabled' : ''}>‹</button>`}</div>
+<div class="between">${ui.range === 'custom' ? '' : '<button class="icon" data-act="shift" data-v="-1" aria-label="دورهٔ قبل">›</button>'}<b class="grow center">${period}</b>${ui.range === 'custom' ? '' : `<button class="icon" data-act="shift" data-v="1" aria-label="دورهٔ بعد"${ui.off >= 0 ? ' disabled' : ''}>‹</button>`}<button class="icon${active || ui.showFilters ? ' on' : ''}" data-act="filters" aria-expanded="${ui.showFilters}" aria-label="فیلتر"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18l-7 8v6l-4-2v-4z"/></svg></button></div>
 ${ui.range === 'custom' ? `<form data-form="repRange" class="card">${field('از', jdate('from', from))}${field('تا', jdate('to', to))}<button class="btn">نمایش</button></form>` : ''}
-<button class="btn wide" data-act="filters" aria-expanded="${ui.showFilters}">فیلتر${active ? ` (${fa(active)} فعال)` : ''} ${ui.showFilters ? '▴' : '▾'}</button>
+${active ? `<small class="center">${fa(active)} فیلتر فعال</small>` : ''}
 <div class="grid3"${ui.showFilters ? '' : ' hidden'}>${field('حوزه', `<select data-change="rArea">${areaOpts(ui.rArea, 'همه')}</select>`)}
 ${field('نوع برنامه', `<select data-change="rType">${opts([['', 'همه'], ['daily', 'هر روز'], ['days', 'روزهای مشخص'], ['weekly', 'چندبار در هفته']], ui.rType)}</select>`)}</div>
 ${summary}${foundCard}${rest}${from <= d ? sleepReport(from, to, d) : ''}`;
@@ -453,7 +453,13 @@ sheets.log = ({ id, date }) => {
 <div class="grid3 status">${['done', 'partial', 'missed', 'none'].map(k => `<button type="button" class="btn st-${k}${k === 'done' ? ' main' : ''}${(log.status || 'none') === k ? ' picked' : ''}" data-act="setStatus" data-v="${k}">${ST[k][1]} ${ST[k][0]}</button>`).join('')}</div>
 <button class="link">فقط ذخیرهٔ زمان</button></form>`;
 };
-sheets.add = () => `<h2>مورد جدید</h2><button class="btn wide" data-act="addOnce">کار یک‌باره (بدون تکرار)</button><button class="btn wide" data-act="addAct">فعالیت تکراری</button><button class="btn wide" data-act="addTask">وظیفه</button><button class="btn wide" data-act="addGoal">هدف</button>`;
+const ADD_MENU = [
+  ['addOnce', 'کار یک‌باره', 'فقط یک بار انجام می‌شود', '<path d="M4 12l5 5L20 6"/>'],
+  ['addAct', 'فعالیت تکراری', 'عادتی که هر روز یا هر هفته دنبال می‌کنی', '<path d="M17 2l4 4-4 4M3 11v-1a4 4 0 014-4h14M7 22l-4-4 4-4M21 13v1a4 4 0 01-4 4H3"/>'],
+  ['addTask', 'وظیفه', 'کاری با مهلت و اولویت', '<rect x="4" y="4" width="16" height="17" rx="2"/><path d="M9 3h6v3H9zM8 11h8M8 16h5"/>'],
+  ['addGoal', 'هدف', 'مقصدی با قدم‌های کوچک‌تر', '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>']
+];
+sheets.add = () => `<h2>مورد جدید</h2>${ADD_MENU.map(([act, name, sub, icon]) => `<button class="card row plain menu" data-act="${act}"><i><svg viewBox="0 0 24 24" aria-hidden="true">${icon}</svg></i><span class="grow"><b>${name}</b><small>${sub}</small></span></button>`).join('')}`;
 sheets.once = ({ id, date }) => {
   const t = id && by(db.tasks, id), day = t ? t.date : date || today();
   return `<h2>${t ? 'ویرایش کار یک‌باره' : 'کار یک‌باره'}</h2><form data-form="once">
@@ -491,7 +497,7 @@ sheets.task = ({ id, date, goalId }) => {
   const t = id && by(db.tasks, id);
   return `<h2>${t ? 'ویرایش وظیفه' : 'وظیفهٔ جدید'}</h2><form data-form="task">
 ${field('عنوان', `<input name="title" required maxlength="200" value="${esc(t && t.title)}">`)}
-${field('اولویت', `<select name="priority">${opts(Object.entries(PR), t ? t.priority : 'medium')}</select>`)}
+<div class="field"><span>اولویت</span><div class="week seg four">${Object.entries(PR).map(([v, n]) => `<label><input type="radio" name="priority" value="${v}"${(t ? t.priority : 'medium') === v ? ' checked' : ''}><span>${n}</span></label>`).join('')}</div></div>
 ${field('تاریخ مهلت', jdate('date', t ? t.date : date || today()))}
 <div class="chips">${[['امروز', 0], ['فردا', 1], ['پنج‌شنبه', (5 - L.dow(today()) + 7) % 7]].map(([n, k]) => `<button type="button" class="chip" data-act="due" data-v="${L.add(today(), k)}">${n}</button>`).join('')}</div>
 ${field('ساعت مهلت', `<input name="time" type="time" required value="${t ? t.time : '18:00'}">`)}
@@ -535,6 +541,8 @@ function render() {
   const main = $('#main'), y = main.dataset.view === view ? main.scrollTop : 0;
   main.innerHTML = views[view]();
   main.dataset.view = view; main.scrollTop = y;
+  const picked = main.querySelector('.scroll .on');
+  if (picked) picked.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.v === view));
   const t = $('#timer');
   t.hidden = !db.timer;
@@ -638,6 +646,7 @@ const acts = {
     const j = L.jal(b.dataset.v), f = $('#sheetBody form');
     f.date_y.value = j.y; f.date_m.value = j.m; f.date_d.value = j.d;
   },
+  allTasks: () => { ui.allTasks = !ui.allTasks; render(); },
   filters: () => { ui.showFilters = !ui.showFilters; render(); },
   preset: b => {
     const d = today();
